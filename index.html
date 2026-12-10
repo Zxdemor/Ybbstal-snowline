@@ -139,7 +139,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 
 <section class="band"><div class="wrap">
   <h2>How this works</h2>
-  <p class="sub"><b>Models</b> (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 (48 h), ICON-EU (5 days), ECMWF IFS and AIFS (10 days). For each hour, temperature and humidity at the village (460 m) and on pressure levels up to 700 hPa give a profile. <b>Station correction:</b> each model's temperature error at Hollenstein, Königsberg, Hochkar, Lunz and Waidhofen over the last 6 hours, below and above about 800 m, is subtracted and fades with a 12-hour half-life. <b>Melting cooling:</b> precipitation that melts cools the air below the 0 °C level by about 0.46 K per mm (a 600 m layer); wind at 850 hPa replaces that air on a time scale of 15 km ÷ wind speed, so the effect is strong when it is calm and weak when it is windy. The strength setting scales it, because the models already contain part of it. To be calibrated with the archive. <b>Snow or rain</b> at a height: p(snow) = 1 / (1 + e^(−10.04 + 1.41·T + 0.09·RH)) (Jennings et al. 2018, Nature Communications 9:1148). A warm layer above sub-zero valley air is flagged as freezing-rain risk (⚠).</p>
+  <p class="sub"><b>Models</b> (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 (48 h), ICON-EU (5 days), ECMWF IFS and AIFS (10 days). For each hour, temperature and humidity at the village (460 m) and on pressure levels up to 700 hPa give a profile. <b>Station correction:</b> each model's temperature error at Hollenstein, Lunz, Königsberg and Hochkar (not Waidhofen: its broad valley is not as cold as Hollenstein's) over the 6 hours before is worked out per station and interpolated by height, then subtracted; for the future it fades with a 12-hour half-life. Past hours are corrected only with what was known 1–6 hours before, so the past can be compared fairly with the measured snowline. <b>Melting cooling:</b> precipitation that melts cools the air below the 0 °C level by about 0.46 K per mm (a 600 m layer); wind at 850 hPa replaces that air on a time scale of 15 km ÷ wind speed, so the effect is strong when it is calm and weak when it is windy. The strength setting scales it, because the models already contain part of it; with the station correction on, only the cooling added since the correction window counts, since the stations already measured the rest. To be calibrated with the archive. <b>Snow or rain</b> at a height: p(snow) = 1 / (1 + e^(−10.04 + 1.41·T + 0.09·RH)) (Jennings et al. 2018, Nature Communications 9:1148). A warm layer above sub-zero valley air is flagged as freezing-rain risk (⚠).</p>
   <p class="sub">Data: Open-Meteo.com (CC BY 4.0) with GeoSphere Austria, DWD and ECMWF; GeoSphere Data Hub INCA nowcast (CC BY 4.0); DWD MOSMIX (DWD open data); avalanche warning service / Hydrographischer Dienst Niederösterreich / GeoSphere via lawinen.at; webcams foto-webcam.eu. Experimental, not an official forecast.</p>
 </div></section>
 
@@ -151,7 +151,7 @@ const REFS=[{z:460,n:'Hollenstein village 460 m'},{z:1001,n:'Königsberg 1001 m'
 const status=(m,e)=>{$('status').textContent=m;$('status').className='status'+(e?' err':'')};
 const m0=v=>v==null?'–':Math.round(v/10)*10+' m';
 const slTxt=c=>!c?'–':c.below?'valley floor':c.above?'above '+m0(c.z):m0(c.z);
-const slv=v=>v==null?'–':v<=ELEV+20?'valley floor':m0(v);
+const slv=v=>v==null?'–':v<ELEV?'valley floor':m0(v);
 const tf=t=>Y.fmtT.format(new Date(t*1000));
 const hex=h=>{h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))};
 const DV=['#0e3d7e','#338ced','#cce3fd','#efefef','#f8c9c9','#ec4647','#9b1c1d'].map(hex);
@@ -178,18 +178,21 @@ const ratio=T=>1+Math.min(0.4,Math.max(0,-(T??0))*0.07);
 
 /* ---------- nowcast ---------- */
 const PT={1:['Rain','R'],3:['Freezing rain','F'],5:['Snow','S'],6:['Wet snow','M'],7:['Rain and snow','M'],8:['Ice pellets','M']};
+/* village reference: your own Ecowitt station below 600 m if fresh, else the Hollenstein station (495 m) */
+function villageObs(){const now=Date.now()/1000,e=(D.eco||[]).find(x=>x.T!=null&&+x.alt<600&&x.t&&now-x.t<3600);if(e)return {name:e.name,T:e.T,RH:e.RH};
+ const s=(D.st||[]).find(x=>x.id==='HOYB2');if(s&&s.p.TA!=null&&s.p.RH!=null&&now-Date.parse(s.p.date)/1000<3*HR)return {name:'Hollenstein station',T:s.p.TA-273.15,RH:s.p.RH*100};return null}
 function renderNowcast(){const box=$('nc');if(!D.nc){box.innerHTML='<div style="grid-column:1/-1" class="sub">Nowcast not available right now.</div>';return}
- const mx=Math.max(0.5,...D.nc.map(s=>s.rr));
- box.innerHTML=D.nc.map(s=>{const p=Y.pSnow(s.T,s.RH),pt=PT[s.pt],typ=s.rr<0.01?'dry':pt?pt[0]:(p>=.8?'Snow':p<=.2?'Rain':'Mixed');
-  const k=pt?pt[1]:Y.typeOf(p),col=k==='S'?'--snow':k==='R'?'--rain':k==='F'?'--warn':'--mix';
-  return `<div><span class="lab"><b>${esc(Y.fmtH.format(new Date(s.t*1000)))}:${String(new Date(s.t*1000).getUTCMinutes()).padStart(2,'0')}</b>${s.rr.toFixed(2)} mm<br>${esc(typ)}<br>${s.T.toFixed(1)} °C · ${Math.round(p*100)} %</span><span class="bar" style="height:${s.rr<0.01?0:Math.max(3,s.rr/mx*40)}px;background:var(${col})"></span></div>`}).join('');
- $('ncsub').textContent=`GeoSphere INCA nowcast from ${tf(Date.parse(D.ncRef)/1000)} (1 km, every 15 minutes) at Hollenstein: precipitation in 15 minutes, type from INCA, then temperature and the snow chance from temperature and humidity.`}
+ const ref=villageObs(),dT=ref?ref.T-D.nc[0].T:0,dR=ref?ref.RH-D.nc[0].RH:0,mx=Math.max(0.5,...D.nc.map(s=>s.rr));
+ box.innerHTML=D.nc.map(s=>{const T=s.T+dT,RH=Math.max(0,Math.min(100,s.RH+dR)),p=Y.pSnow(T,RH),k=Y.typeOf(p),typ=s.rr<0.01?'dry':k==='S'?'Snow':k==='R'?'Rain':'Mixed',pt=PT[s.pt];
+  const col=k==='S'?'--snow':k==='R'?'--rain':'--mix';
+  return `<div title="INCA itself: ${esc(pt?pt[0]:'no type')}, ${s.T.toFixed(1)} °C, ${Math.round(s.RH)} %"><span class="lab"><b>${esc(Y.fmtH.format(new Date(s.t*1000)))}:${String(new Date(s.t*1000).getUTCMinutes()).padStart(2,'0')}</b>${s.rr.toFixed(2)} mm<br>${esc(typ)}<br>${T.toFixed(1)} °C · ${Math.round(p*100)} %</span><span class="bar" style="height:${s.rr<0.01?0:Math.max(3,s.rr/mx*40)}px;background:var(${col})"></span></div>`}).join('');
+ $('ncsub').textContent=`GeoSphere INCA nowcast from ${tf(Date.parse(D.ncRef)/1000)} (1 km, every 15 minutes) at Hollenstein: precipitation in 15 minutes, temperature, and the chance of snow.`+(ref?` INCA's temperature and humidity are shifted to match the ${ref.name} now (${dT>=0?'+':''}${dT.toFixed(1)} K, ${dR>=0?'+':''}${Math.round(dR)} % humidity), because INCA misses the cold, damp valley air.`:' No village measurement available to correct INCA right now.')}
 
 /* ---------- main chart ---------- */
 function xr(W,padL,padR){const c=Y.C,t0=c.now-24*HR,t1=c.now+72*HR;return {t0,t1,x:t=>padL+(t-t0)/(t1-t0)*(W-padL-padR)}}
 function axisX(X,padT,H,padB,narrow){let g='';for(let t=Y.alignLocal(X.t0);t<=X.t1;t+=21600){const hr=+Y.fmtH.format(new Date(t*1000));const lbl=hr===0?Y.fmtD.format(new Date(t*1000)).split(' ').slice(0,2).join(' '):(narrow?'':String(hr).padStart(2,'0'));
  g+=`<line x1="${X.x(t)}" x2="${X.x(t)}" y1="${padT}" y2="${H-padB}" stroke="var(--rule)" ${hr===0?'':'stroke-dasharray="2 4"'}/>${lbl?`<text x="${X.x(t)}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(lbl)}</text>`:''}`}return g}
-function renderLegend(){$('legend').innerHTML=Y.C.res.map(m=>`<span><i style="background:var(${m.c})"></i>${esc(m.name)}${m.b.n?` <span style="opacity:.8">(${m.b.bl>=0?'+':''}${m.b.bl.toFixed(1)} / ${m.b.bh>=0?'+':''}${m.b.bh.toFixed(1)} K)</span>`:''}</span>`).join('')+`<span><i style="background:var(--ink);height:4px"></i>Median</span><span><i class="sq" style="background:var(--ink);border-radius:50%"></i>Measured</span>`}
+function renderLegend(){$('legend').innerHTML=Y.C.res.map(m=>`<span><i style="background:var(${m.c})"></i>${esc(m.name)}${m.b.n?` <span style="opacity:.8">(${[ELEV,1000].map(z=>{const v=m.b.at(z);return (v>=0?'+':'')+v.toFixed(1)}).join(' / ')} K)</span>`:''}</span>`).join('')+`<span><i style="background:var(--ink);height:4px"></i>Median</span><span><i class="sq" style="background:var(--ink);border-radius:50%"></i>Measured</span>`}
 function drawMain(){const s=$('svgMain'),W=s.clientWidth,H=s.clientHeight;if(!W||!Y.C)return;const c=Y.C,narrow=W<520;
  const padL=narrow?40:52,padR=narrow?8:150,padT=10,padB=26,zmin=300,zmax=2200,X=xr(W,padL,padR),y=z=>padT+(1-(Math.max(zmin,Math.min(zmax,z))-zmin)/(zmax-zmin))*(H-padT-padB);
  let g='';for(let z=400;z<=2200;z+=200)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(z)}" y2="${y(z)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
@@ -254,7 +257,7 @@ function renderBlocks(){const c=Y.C,tb=$('tblBlocks').tBodies[0],start=Y.alignLo
  for(let b=start;b<start+72*HR;b+=21600){const idx=c.times.map((t,i)=>i).filter(i=>c.times[i]>b&&c.times[i]<=b+21600);if(!idx.length)continue;
   const p=idx.reduce((a,i)=>a+(c.prec[i]??0),0),wet=idx.filter(i=>(c.prec[i]??0)>=0.1),use=wet.length?wet:idx,sl=Y.median(use.map(i=>c.cons[i]));
   const all=use.flatMap(i=>c.res.map(m=>m.z50[i]?.z)).filter(v=>v!=null),lo=all.length?Math.min(...all):null,hi=all.length?Math.max(...all):null;
-  const rng=!all.length?'–':hi<=ELEV+20?'all at valley':`${lo<=ELEV+20?'valley':m0(lo).replace(' m','')}–${m0(hi)}`;
+  const rng=!all.length?'–':hi<ELEV?'all at valley':`${lo<ELEV?'valley':m0(lo).replace(' m','')}–${m0(hi)}`;
   const typ=z=>{if(p<0.3)return '<span class="sub">dry</span>';const f=wet.reduce((a,i)=>a+c.prec[i]*Y.snowFrac(z,i),0)/(wet.reduce((a,i)=>a+c.prec[i],0)||1);return f>=.8?'<span class="tagS">snow</span>':f<=.2?'<span class="tagR">rain</span>':'<span class="tagM">mixed</span>'};
   const ns=[ELEV,1000,1500].map(z=>Math.round(idx.reduce((a,i)=>a+(c.prec[i]??0)*Y.snowFrac(z,i)*ratio(Y.tempAt(z,i)),0)));
   rows+=`<tr><td>${esc(wd.format(new Date(b*1000)))} ${hh(b)}–${hh(b+21600)==='00'?'24':hh(b+21600)}h${idx.some(i=>c.fz[i])?' <span class="fz" title="Freezing-rain risk">⚠</span>':''}</td><td>${p.toFixed(1)} mm</td><td>${slv(sl)}</td><td>${rng}</td><td>${typ(ELEV)}</td><td>${typ(1000)}</td><td>${typ(1500)}</td><td>${ns.join(' / ')} cm</td><td>${mosBlock('P0067',b)}</td></tr>`}

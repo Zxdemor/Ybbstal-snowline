@@ -149,7 +149,7 @@ function drawMap(){if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols
  if(!acc)for(let rr=0;rr<R-1;rr++)for(let c=0;c<C-1;c++){const k=rr*C+c,s=H[k]>slv[k];if(s!==(H[k+1]>slv[k+1])||s!==(H[k+C]>slv[k+C])){d[4*k]=20;d[4*k+1]=28;d[4*k+2]=36}}
  CTX.putImageData(IMG,0,0);G.acc=acc;G.fr=fr;G.sl=sl;G.ncA=ncA;G.TP=TP;
  $('tlabel').textContent=fmtT.format(new Date(t*1000))+(mode==='nc'?' (nowcast)':'');const ci=cIdx(t);
- $('shift').textContent=ci>=0&&Y.C.cons[ci]!=null?`Snowline at Hollenstein ${Y.C.cons[ci]<=ELEV+20?'down to the valley':Math.round(Y.C.cons[ci]/10)*10+' m'}`:'';
+ $('shift').textContent=ci>=0&&Y.C.cons[ci]!=null?`Snowline at Hollenstein ${Y.C.cons[ci]<ELEV?'down to the valley':Math.round(Y.C.cons[ci]/10)*10+' m'}`:'';
  drawSections()}
 const px=(lat,lon)=>[(lon-TER.lon0)/(TER.lon1-TER.lon0)*800,(TER.lat1-lat)/(TER.lat1-TER.lat0)*600];
 function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs=v=>(v*k).toFixed(1);const towns=[['Waidhofen',47.960,14.773],['Ybbsitz',47.948,14.890],['Opponitz',47.882,14.817],['Hollenstein',47.803,14.772],['Göstling',47.806,14.935],['Lunz',47.861,15.030],['Hochkar',47.717,14.913]];
@@ -175,8 +175,8 @@ function drawSection(key){const box=$('sec'+key),cv=box.querySelector('canvas'),
  const W=box.clientWidth,Hh=box.clientHeight,dpr=Math.min(2,devicePixelRatio||1);cv.width=Math.round(W*dpr);cv.height=Math.round(Hh*dpr);
  const padL=44,padR=10,padT=22,padB=26,zmin=300,zmax=key==='A'?2000:1700,len=L.pts.at(-1)[2],X=d=>padL+d/len*(W-padL-padR),Y_=z=>padT+(1-(z-zmin)/(zmax-zmin))*(Hh-padT-padB);
  const model=$('secModel').value,T=times(),t0=T[Math.min(+$('slider').value,T.length-1)],t=Math.round(t0/HR)*HR,now=Date.now()/1000,m=Y.C.res.find(r=>r.id===model),ci=cIdx(t),cool=ci>=0?Y.C.cool[ci]??0:0;
- const w=S.corr&&m?.b.n?Math.pow(.5,Math.max(0,(t-now)/3600)/12):0;
- const cols=Dd.d.map((loc,k)=>{const h=loc.hourly,i=h.time.indexOf(t);if(i<0)return null;const P=Y.profileFrom(n=>h[n+'_'+model],i,tH(Dd.s[k][0],Dd.s[k][1]));return P?Y.column(P,m?.b,w,cool):null});
+ const w=S.corr&&m?.b?.n?(t<=now?1:Math.pow(.5,(t-now)/3600/12)):0;
+ const cols=Dd.d.map((loc,k)=>{const h=loc.hourly,i=h.time.indexOf(t);if(i<0)return null;const P=Y.profileFrom(n=>h[n+'_'+model],i,tH(Dd.s[k][0],Dd.s[k][1]));return P?Y.column(P,m?.b?.at,w,cool):null});
  const ctx=cv.getContext('2d'),img=ctx.createImageData(cv.width,cv.height),d=img.data,ok=cols.some(Boolean);
  const ter=cx=>{const dist=(cx/dpr-padL)/(W-padL-padR)*len;let j=0;while(j<L.pts.length-2&&L.pts[j+1][2]<dist)j++;return tH(L.pts[j][0],L.pts[j][1])};
  for(let cx=0;cx<cv.width;cx++){const x=cx/dpr;if(x<padL||x>W-padR)continue;const dist=(x-padL)/(W-padL-padR)*len;let k=0;while(k<Dd.s.length-2&&Dd.s[k+1][2]<dist)k++;

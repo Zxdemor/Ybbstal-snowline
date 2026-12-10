@@ -12,7 +12,7 @@ Y.MODELS = [
   {id:'ecmwf_ifs025', name:'ECMWF IFS', c:'--m4', maxLead:240},
   {id:'ecmwf_aifs025_single', name:'ECMWF AIFS', c:'--m5', maxLead:240}];
 Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
-Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'WAID1'];
+Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1'];
 Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2'];
 Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
 
@@ -55,10 +55,11 @@ Y.profileFrom = (get, i, z0) => { const pts = []; const T2 = get('temperature_2m
 Y.interpAt = (p, z) => { if (z <= p[0].z) return {T: p[0].T + 0.0065 * (p[0].z - z), RH: p[0].RH};
   for (let i = 1; i < p.length; i++) if (z <= p[i].z) { const a = p[i - 1], b = p[i], w = (z - a.z) / (b.z - a.z); return {T: a.T + (b.T - a.T) * w, RH: a.RH + (b.RH - a.RH) * w} }
   return {T: p.at(-1).T, RH: p.at(-1).RH} };
-const biasAt = (b, z) => { const f = Math.max(0, Math.min(1, (z - 600) / 800)); return (1 - f) * b.bl + f * b.bh };
+/* station bias as a function of height: interpolated between the stations' own errors */
+Y.biasFn = pts => !pts || !pts.length ? null : z => { if (z <= pts[0].z) return pts[0].b; for (let k = 1; k < pts.length; k++) if (z <= pts[k].z) { const a = pts[k - 1], b = pts[k]; return a.b + (b.b - a.b) * (z - a.z) / (b.z - a.z) } return pts.at(-1).b };
 /* column on the height grid: corrected temperature, humidity, p(snow) */
-Y.column = (pts, b, w, cool) => { const n = Y.ZG.length, T = new Float32Array(n), RH = new Float32Array(n), P = new Float32Array(n);
-  for (let k = 0; k < n; k++) { const v = Y.interpAt(pts, Y.ZG[k]); T[k] = v.T - (b ? w * biasAt(b, Y.ZG[k]) : 0); RH[k] = v.RH }
+Y.column = (pts, bf, w, cool) => { const n = Y.ZG.length, T = new Float32Array(n), RH = new Float32Array(n), P = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const v = Y.interpAt(pts, Y.ZG[k]); T[k] = v.T - (bf && w ? w * bf(Y.ZG[k]) : 0); RH[k] = v.RH }
   if (cool > 0) { let top = -1; for (let k = n - 1; k >= 0; k--) if (T[k] > 0) { top = k; break }
     for (let k = 0; k <= top; k++) if (T[k] > 0) T[k] = Math.max(0, T[k] - cool) }
   for (let k = 0; k < n; k++) P[k] = Y.pSnow(T[k], RH[k]);
@@ -100,22 +101,30 @@ Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub
 Y.compute = () => {
   const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length;
   const res = Y.MODELS.map(m => { const get = n => h[n + '_' + m.id]; const prof = T.map((t, i) => (t - now) / 3600 > m.maxLead ? null : Y.profileFrom(get, i, Y.ELEV));
-    // temperature bias vs stations, last 6 h, below/above ~800 m
-    const lo = [], hi = []; T.forEach((t, i) => { if (t > now || t < now - 6 * HR || !prof[i]) return; const ob = D.obs?.[t]; if (!ob) return;
-      for (const id in ob) { const o = ob[id]; (o.z < 800 ? lo : hi).push(Y.interpAt(prof[i], o.z).T - o.T) } });
-    const av = a => a.length ? a.reduce((x, y) => x + y) / a.length : null, bl = av(lo), bh = av(hi);
-    const b = {bl: Math.max(-4, Math.min(4, bl ?? bh ?? 0)), bh: Math.max(-4, Math.min(4, bh ?? bl ?? 0)), n: lo.length + hi.length};
-    // melting cooling state: cools 0.46 K per mm of melting precipitation (600 m layer), relaxes with time scale 15 km / wind
-    let C = 0; const cool = [], cols = [], z50 = [], z20 = [], z80 = [], fz = [];
-    T.forEach((t, i) => { const P = prof[i]; const pr = get('precipitation')?.[i] ?? 0, U = Math.max(1, get('wind_speed_850hPa')?.[i] ?? 5);
-      const tau = Math.max(0.3, Math.min(10, 15000 / (U * 3600))); C = C * Math.exp(-1 / tau) + 0.46 * S.cool * pr; C = Math.min(C, 4); cool.push(C);
-      if (!P) { cols.push(null); z50.push(null); z20.push(null); z80.push(null); fz.push(false); return }
-      const w = S.corr && b.n ? Math.pow(0.5, Math.max(0, (t - now) / 3600) / 12) : 0;
-      const col = Y.column(P, b, w, C); cols.push(col);
+    // model minus measured temperature at each station height, per hour
+    const diffs = T.map((t, i) => { if (t > now || !prof[i]) return null; const ob = D.obs?.[t]; if (!ob) return null;
+      return Object.entries(ob).map(([id, o]) => ({id, z: o.z, d: Y.interpAt(prof[i], o.z).T - o.T})) });
+    // melting cooling: 0.46 K per mm of precipitation (600 m layer), removed by wind on a time scale of 15 km / wind at 850 hPa
+    let C = 0; const cool = T.map((t, i) => { const pr = get('precipitation')?.[i] ?? 0, U = Math.max(1, get('wind_speed_850hPa')?.[i] ?? 5), tau = Math.max(0.3, Math.min(10, 15000 / (U * 3600)));
+      C = Math.min(4, C * Math.exp(-1 / tau) + 0.46 * S.cool * pr); return C });
+    // bias and mean cooling over a 6-hour window of past hours (t1..t2); per station, then interpolated by height
+    const win = (t1, t2) => { const acc = {}; let cs = 0, cn = 0; T.forEach((t, i) => { if (t < t1 || t > t2) return; cs += cool[i]; cn++; if (!diffs[i]) return;
+        for (const x of diffs[i]) { const a = acc[x.id] ??= {z: x.z, s: 0, n: 0}; a.s += x.d; a.n++ } });
+      const pts = Object.values(acc).map(a => ({z: a.z, b: Math.max(-4, Math.min(4, a.s / a.n)), n: a.n})).sort((a, b) => a.z - b.z);
+      return {pts, at: Y.biasFn(pts), n: pts.reduce((x, p) => x + p.n, 0), cbar: cn ? cs / cn : 0} };
+    const bNow = win(now - 6 * HR, now);
+    const cols = [], z50 = [], z20 = [], z80 = [], fz = [], coolEff = [];
+    T.forEach((t, i) => { const P = prof[i]; if (!P) { cols.push(null); z50.push(null); z20.push(null); z80.push(null); fz.push(false); coolEff.push(null); return }
+      // past hours: correction from the 6 hours before that hour (as it would have been known then); future: from the last 6 hours, fading out
+      const past = t <= now, b = past ? win(t - 6 * HR, t - HR) : bNow, use = S.corr && b.n;
+      const w = use ? (past ? 1 : Math.pow(0.5, (t - now) / 3600 / 12)) : 0;
+      // the station correction already contains the cooling of its window: add only what changed since then
+      const ce = use ? Math.max(0, cool[i] - w * b.cbar) : cool[i]; coolEff.push(ce);
+      const col = Y.column(P, b.at, w, ce); cols.push(col);
       z50.push(Y.levelOf(col.P, 0.5)); z20.push(Y.levelOf(col.P, 0.2)); z80.push(Y.levelOf(col.P, 0.8));
       const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); let warm = false; for (let k = k0 + 1; k < Math.min(nZ, k0 + 100); k++) if (col.T[k] > 1) warm = true;
       fz.push(col.T[k0] < 0 && warm) });
-    return {...m, b, cool, cols, z50, z20, z80, fz} });
+    return {...m, b: bNow, cool: coolEff, cols, z50, z20, z80, fz} });
   const n = T.length, cons = [], c20 = [], c80 = [], Pm = [], Tm = [], prec = [], fzc = [], coolm = [];
   for (let i = 0; i < n; i++) { const act = res.filter(m => m.cols[i]);
     cons.push(Y.median(act.map(m => m.z50[i].z))); c20.push(Y.median(act.map(m => m.z20[i].z))); c80.push(Y.median(act.map(m => m.z80[i].z)));
