@@ -1,0 +1,10 @@
+{
+ "lat0": 47.68,
+ "lat1": 47.98,
+ "lon0": 14.55,
+ "lon1": 15.15,
+ "rows": 600,
+ "cols": 800,
+ "encoding": "height_m=(R*256+G)/4, row 0 north",
+ "source": "Copernicus GLO-30 DEM (ESA, (c) DLR/Airbus), resampled to ~55 m"
+}
