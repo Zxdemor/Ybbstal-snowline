@@ -65,7 +65,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 .tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:6px 9px;font-size:13px;box-shadow:0 4px 18px #0002;display:none;z-index:4;white-space:nowrap}</style>
 <section class="band" style="background:var(--panel)"><div class="wrap">
   <h2>Vertical cross-sections</h2>
-  <p class="sub">Temperature in the air above the terrain for the selected hour. The thick line is the snowline (snow and rain equally likely); the red line is 0 °C. Bars on top show precipitation along the line. Profiles are corrected with the valley stations and include the melting cooling, as on the forecast page.</p>
+  <p class="sub">Temperature in the air above the terrain for the selected hour. The thick line is the snowline (the height where it is mostly snow, as set on the forecast page); the red line is 0 °C. Bars on top show precipitation along the line. Profiles are corrected with the valley stations and include the melting cooling, as on the forecast page.</p>
   <div class="ctl"><label>Model <select id="secModel"><option value="geosphere_seamless">GeoSphere C-LAEF</option><option value="icon_d2">DWD ICON-D2</option></select></label>
   <span class="legend" style="margin:0">−8 °C<span class="dv"></span>+8 °C</span></div>
   <h3 id="tA" style="margin:18px 0 0;font-size:17px">A</h3><div class="sec" id="secA"><canvas></canvas><svg></svg><div class="tip"></div></div>
@@ -77,9 +77,11 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
   <p class="sub">Precipitation and the snowfall limit come from GeoSphere Austria's C-LAEF 1 km model (Data Hub, CC BY 4.0), interpolated onto Copernicus GLO-30 terrain resampled to about 55 m (a surface model, so forests add some metres). The chance of snow at each terrain point uses the station-corrected, multi-model snow profile above Hollenstein (Jennings et al. 2018 relation, with melting cooling), moved up or down by how much C-LAEF's snowfall limit at that point differs from Hollenstein. So C-LAEF provides the spatial pattern and the corrected forecast the level. The next-3-hours mode uses GeoSphere's INCA nowcast precipitation. Cross-sections use C-LAEF or ICON-D2 pressure-level profiles via Open-Meteo. Experimental, not an official forecast.</p>
 </div></section>
 
-<script src="core.js"></script>
+<script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
+<script src="core.js?v=5"></script>
 <script>
-{
+if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
+else{
 const Y=window.YB,D=Y.D,S=Y.S,LAT=Y.LAT,LON=Y.LON,ELEV=Y.ELEV,HR=3600,$=id=>document.getElementById(id),esc=Y.esc;
 const fmtT=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const status=(m,e)=>{$('status').textContent=m;$('status').className='status'+(e?' err':'')};
@@ -98,7 +100,7 @@ const tH=(lat,lon)=>{const r=Math.round((TER.lat1-lat)/(TER.lat1-TER.lat0)*TER.r
 
 /* C-LAEF grid */
 const GR={};
-async function loadGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km?parameters=snowlmt,tp&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`);
+async function loadGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km?parameters=snowlmt,tp&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`,3,{timeout:60000});
  const lats=[...new Set(j.features.map(f=>+f.geometry.coordinates[1].toFixed(5)))].sort((a,b)=>a-b),lons=[...new Set(j.features.map(f=>+f.geometry.coordinates[0].toFixed(5)))].sort((a,b)=>a-b);
  const nt=j.timestamps.length,NY=lats.length,NX=lons.length,sl=Array.from({length:nt},()=>new Float32Array(NY*NX)),tp=Array.from({length:nt},()=>new Float32Array(NY*NX));
  for(const f of j.features){const iy=lats.indexOf(+f.geometry.coordinates[1].toFixed(5)),ix=lons.indexOf(+f.geometry.coordinates[0].toFixed(5)),P=f.properties.parameters;for(let t=0;t<nt;t++){sl[t][iy*NX+ix]=P.snowlmt.data[t]??NaN;tp[t][iy*NX+ix]=P.tp.data[t]??0}}
@@ -111,7 +113,7 @@ function gridAt(A,lat,lon){const y=(lat-GR.lats[0])/((GR.lats[GR.NY-1]-GR.lats[0
 
 /* INCA nowcast grid (Lambert grid delivered as points: nearest point per pixel) */
 const NC={};
-async function loadNcGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nowcast-v1-15min-1km?parameters=rr&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`);
+async function loadNcGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nowcast-v1-15min-1km?parameters=rr&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`,2,{timeout:45000});
  const F=j.features,n=F.length,nt=j.timestamps.length,la=F.map(f=>f.geometry.coordinates[1]),lo=F.map(f=>f.geometry.coordinates[0]);
  NC.times=j.timestamps.map(s=>Date.parse(s)/1000);NC.ref=j.reference_time;NC.rr=Array.from({length:nt},(_,t)=>{const a=new Float32Array(n);for(let q=0;q<n;q++){const d=F[q].properties.parameters.rr.data,c=d[t]??0,p=t?(d[t-1]??0):0;a[q]=Math.max(0,c-p)}return a});
  const B={},key=(a,b)=>Math.floor(a/0.009)+'_'+Math.floor(b/0.0135);for(let q=0;q<n;q++)(B[key(la[q],lo[q])]??=[]).push(q);
@@ -156,7 +158,7 @@ function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs
  let s='';for(const key of ['A','B']){const L=G.sec[key],pl=L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ');s+=`<polyline points="${pl}" fill="none" stroke="#fff" stroke-width="4" opacity=".7"/><polyline points="${pl}" fill="none" stroke="#1b242c" stroke-width="1.6" stroke-dasharray="6 4"/>`;
   const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(L.pts.at(-1)[0],L.pts.at(-1)[1]);for(const [x,y,l] of [[x0,y0,key],[x1,y1,key+'′']])s+=`<text x="${x+4}" y="${y-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${l}</text>`}
  for(const [n,la,lo] of towns){const [x,y]=px(la,lo);s+=`<circle cx="${x}" cy="${y}" r="${fs(3.5)}" fill="#1b242c" stroke="#fff" stroke-width="1.5"/><text x="${x+6*k}" y="${y+4*k}" font-size="${fs(13)}" font-weight="600" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(n)}</text>`}
- for(const st of (D.st||[])){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
+ for(const st of [...(D.st||[]),...(D.tawes||[])]){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
   s+=`<rect x="${x-3}" y="${y-3}" width="6" height="6" fill="#fff" stroke="#1b242c"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6}" y="${y+4}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${T.toFixed(1)}°</text>`}
  $('ov').innerHTML=s}
 $('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
@@ -167,7 +169,7 @@ $('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox
 const SEC={};
 async function loadSecData(){const pick=(L,step)=>{const out=[];let next=0;for(const p of L.pts)if(p[2]>=next){out.push(p);next+=step}if(out.at(-1)!==L.pts.at(-1))out.push(L.pts.at(-1));return out};
  const sA=pick(G.sec.A,1.5),sB=pick(G.sec.B,0.8),all=[...sA,...sB],v=['temperature_2m','relative_humidity_2m',...Y.PLV];
- const j=await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${all.map(p=>p[0]).join(',')}&longitude=${all.map(p=>p[1]).join(',')}&elevation=${all.map(p=>Math.round(tH(p[0],p[1]))).join(',')}&forecast_days=3&timeformat=unixtime&models=geosphere_seamless,icon_d2&hourly=${v.join(',')}`);
+ const j=await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${all.map(p=>p[0]).join(',')}&longitude=${all.map(p=>p[1]).join(',')}&elevation=${all.map(p=>Math.round(tH(p[0],p[1]))).join(',')}&forecast_days=3&timeformat=unixtime&models=geosphere_seamless,icon_d2&hourly=${v.join(',')}`,2,{timeout:40000,cache:'sec',maxAge:1800});
  SEC.A={s:sA,d:j.slice(0,sA.length)};SEC.B={s:sB,d:j.slice(sA.length)}}
 const DV=['#0e3d7e','#338ced','#cce3fd','#efefef','#f8c9c9','#ec4647','#9b1c1d'].map(hex);
 const dv=x=>{const f=(Math.max(-8,Math.min(8,x))+8)/16*(DV.length-1);const i=Math.min(DV.length-2,Math.floor(f)),w=f-i;return DV[i].map((v,k)=>v+(DV[i+1][k]-v)*w)};
@@ -184,7 +186,7 @@ function drawSection(key){const box=$('sec'+key),cv=box.querySelector('canvas'),
   for(let cy=0;cy<cv.height;cy++){const yy=cy/dpr;if(yy<padT||yy>Hh-padB)continue;const z=zmin+(1-(yy-padT)/(Hh-padT-padB))*(zmax-zmin),o=4*(cy*cv.width+cx);
    if(z<=zt){d[o]=70;d[o+1]=78;d[o+2]=86;d[o+3]=255;continue}if(!a&&!b){d[o+3]=0;continue}
    const v=(A,B,f)=>A&&B?Y.atZ(A[f],z)*(1-wt)+Y.atZ(B[f],z)*wt:Y.atZ((A||B)[f],z);const Tz=v(a,b,'T'),Pz=v(a,b,'P'),c=dv(Tz);d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;
-   const sS=Pz>=0.5,sT=Tz>0;const mark=(rgb,th)=>{for(let q=-th;q<=th;q++){const oo=o+4*q*cv.width;if(oo>=0&&oo<d.length){d[oo]=rgb[0];d[oo+1]=rgb[1];d[oo+2]=rgb[2]}}};
+   const sS=Pz>=(S.q||.5),sT=Tz>0;const mark=(rgb,th)=>{for(let q=-th;q<=th;q++){const oo=o+4*q*cv.width;if(oo>=0&&oo<d.length){d[oo]=rgb[0];d[oo+1]=rgb[1];d[oo+2]=rgb[2]}}};
    if(pS!=null&&sS!==pS)mark([20,28,36],Math.round(1.2*dpr));if(pT!=null&&sT!==pT)mark([220,60,61],Math.round(.6*dpr));pS=sS;pT=sT}}
  ctx.putImageData(img,0,0);
  let s='';for(let z=400;z<=zmax;z+=200)s+=`<line x1="${padL}" x2="${W-padR}" y1="${Y_(z)}" y2="${Y_(z)}" stroke="#ffffff" stroke-opacity=".35"/><text x="${padL-6}" y="${Y_(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
@@ -203,7 +205,7 @@ function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawS
 async function init(){try{
  const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
  status('Loading forecast grid, nowcast and stations…');
- const r=await Promise.allSettled([loadGrid(),Y.loadStations(),Y.loadDet(),loadNcGrid()]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadTawes().catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
  Y.compute();setSlider();drawOverlay();drawMap();
  const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
  status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);

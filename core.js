@@ -18,7 +18,7 @@ Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
 
 /* settings shared by both pages */
 const KEY = 'ybbs.settings2';
-Y.S = Object.assign({cool: 0.5, corr: 1, villageSnow: 0}, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (e) { return {} } })());
+Y.S = Object.assign({cool: 0.5, corr: 1, villageSnow: 0, q: 0.7, useEco: 1}, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (e) { return {} } })());
 Y.saveS = () => { try { localStorage.setItem(KEY, JSON.stringify(Y.S)) } catch (e) {} };
 Y.store = { get(k, d) { try { const v = localStorage.getItem('ybbs.' + k); return v ? JSON.parse(v) : d } catch (e) { return d } }, set(k, v) { try { localStorage.setItem('ybbs.' + k, JSON.stringify(v)) } catch (e) {} } };
 
@@ -32,8 +32,21 @@ Y.alignLocal = (t, h = 6) => { const o = Y.localOff(t), s = h * 3600; return Mat
 Y.median = a => { const s = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 };
 Y.quant = (a, q) => { const s = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!s.length) return null; const i = (s.length - 1) * q, l = Math.floor(i); return s[l] + (s[Math.min(l + 1, s.length - 1)] - s[l]) * (i - l) };
 
-Y.getJSON = async function getJSON(u, n = 3) { try { const r = await fetch(u); if (!r.ok) throw new Error(r.status + ' ' + u.split('?')[0]); return await r.json() } catch (e) { if (n > 1) { await new Promise(r => setTimeout(r, 1500)); return getJSON(u, n - 1) } throw e } };
-Y.loadSmet = async url => { const r = await fetch(url); if (!r.ok) throw new Error(r.status);
+/* fetch JSON with a timeout and retries; optional cache in local storage (fresh for maxAge s, used stale if the source fails) */
+const host = u => u.split('/')[2];
+Y.getJSON = async function getJSON(u, n = 3, o = {}) {
+  const key = o.cache ? 'ybbs.cache.' + o.cache : null; let cached = null;
+  if (key) { try { cached = JSON.parse(localStorage.getItem(key)) } catch (e) {} if (cached && Date.now() / 1000 - cached.t < (o.maxAge ?? 900)) return cached.d }
+  let last;
+  for (let k = 0; k < n; k++) {
+    try { const r = await fetch(u, {signal: AbortSignal.timeout(o.timeout ?? 25000)});
+      if (r.status === 429) { last = new Error(`${host(u)} says too many requests (free limit for your connection); try again in a few minutes`); break }
+      if (!r.ok) throw new Error(r.status + ' from ' + host(u));
+      const d = await r.json(); if (key) { try { localStorage.setItem(key, JSON.stringify({t: Date.now() / 1000, d})) } catch (e) {} } return d }
+    catch (e) { last = e.name === 'TimeoutError' ? new Error(host(u) + ' did not answer in time') : e; if (k < n - 1) await new Promise(r => setTimeout(r, 1500)) } }
+  if (cached) { Y.stale = (Y.stale || new Set()).add(host(u)); return cached.d }
+  throw last };
+Y.loadSmet = async url => { const r = await fetch(url, {signal: AbortSignal.timeout(15000)}); if (!r.ok) throw new Error(r.status);
   const txt = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
   let f = [], nod = -999, d = false; const rows = [];
   for (const ln of txt.split('\n')) { const l = ln.trim(); if (!l) continue; if (l === '[DATA]') { d = true; continue }
@@ -77,8 +90,8 @@ const D = Y.D = {};
 const PLV = []; for (const L of Y.LEVELS) PLV.push('temperature_' + L + 'hPa', 'relative_humidity_' + L + 'hPa', 'geopotential_height_' + L + 'hPa');
 Y.PLV = PLV;
 Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', ...PLV];
-  D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`)).hourly };
-Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson');
+  D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, {cache: 'det', maxAge: 900})).hourly };
+Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson', 2, {timeout: 15000});
   D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[0],
     d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
   const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
@@ -88,10 +101,35 @@ Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/sm
     if (!Y.CORR.includes(s.id)) continue;
     for (const r of rows) { if (r.t % HR || r.TA == null || r.RH == null) continue; (H[r.t] ??= {})[s.id] = {z: s.z, T: r.TA - 273.15, RH: r.RH * 100} } }
   D.obs = H; D.hs = HS };
+/* GeoSphere TAWES stations not in the avalanche-service feed (Weyer), shown for comparison */
+Y.TAWES = [{id: '11341', name: 'Weyer (TAWES)'}];
+Y.loadTawes = async () => { const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?station_ids=${Y.TAWES.map(s => s.id).join(',')}&parameters=TL,RF,SCHNEE`, 2, {timeout: 15000});
+  const meta = await Y.getJSON('https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min/metadata', 2, {timeout: 15000, cache: 'tawesmeta', maxAge: 86400 * 7});
+  D.tawes = j.features.map(f => { const id = String(f.properties.station), m = meta.stations.find(x => String(x.id) === id), P = f.properties.parameters, v = k => P[k]?.data?.[0];
+    return {id: 'T' + id, name: (Y.TAWES.find(x => x.id === id) || {}).name || m?.name, lat: m?.lat, lon: m?.lon, z: m?.altitude, tawes: true,
+      d: m ? Math.hypot((m.lat - Y.LAT) * 111, (m.lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180)) : 99,
+      p: {TA: v('TL') != null ? v('TL') + 273.15 : null, RH: v('RF') != null ? v('RF') / 100 : null, HS: v('SCHNEE') != null ? v('SCHNEE') / 100 : null, date: j.timestamps[0]}} }) };
+/* your Ecowitt stations: current values and the last ~14 h (keys stay in this browser) */
+Y.loadEco = async () => { const list = Y.store.get('ecowitt', []), enc = encodeURIComponent;
+  const f = d => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'}).format(d);
+  D.eco = await Promise.all(list.map(async (e, i) => { const base = `application_key=${enc(e.app)}&api_key=${enc(e.api)}&mac=${enc(e.mac)}`, out = {...e, idx: i};
+    try { const j = await Y.getJSON(`https://api.ecowitt.net/api/v3/device/real_time?${base}&call_back=outdoor&temp_unitid=1`, 1, {timeout: 15000});
+      if (j.code !== 0) return {...out, err: j.msg || 'error'}; const o = j.data.outdoor; Object.assign(out, {T: +o.temperature.value, RH: +o.humidity.value, t: +o.temperature.time}) }
+    catch (err) { return {...out, err: err.message} }
+    try { const j = await Y.getJSON(`https://api.ecowitt.net/api/v3/device/history?${base}&start_date=${enc(f(new Date(Date.now() - 14 * 3600e3)))}&end_date=${enc(f(new Date()))}&cycle_type=5min&call_back=outdoor.temperature,outdoor.humidity&temp_unitid=1`, 1, {timeout: 20000});
+      const tl = j.data?.outdoor?.temperature?.list, hl = j.data?.outdoor?.humidity?.list;
+      if (j.code === 0 && tl && hl) { out.hist = {}; for (const k in tl) { const t = +k, hr = Math.round(t / 3600) * 3600; if (Math.abs(t - hr) > 300 || hl[k] == null) continue; out.hist[hr] = {T: +tl[k], RH: +hl[k]} } }
+      else out.histErr = j.msg || 'no history' }
+    catch (err) { out.histErr = err.message }
+    return out })) };
+/* put Ecowitt history into the hourly observations used for the measured snowline and the correction */
+const mergeEco = () => { if (!D.obs) return; for (const t in D.obs) for (const k in D.obs[t]) if (k.startsWith('ECO')) delete D.obs[t][k];
+  if (!Y.S.useEco) return; for (const e of D.eco || []) { if (!e.hist || !(+e.alt > 0)) continue; for (const t in e.hist) (D.obs[t] ??= {})['ECO' + e.idx] = {z: +e.alt, ...e.hist[t]} } };
+
 /* MOSMIX copy written by the GitHub job to the 'archive' branch */
 Y.loadMos = async () => { const h = location.hostname, m = h.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/').filter(Boolean)[0];
   const urls = []; if (m && repo) urls.push(`https://raw.githubusercontent.com/${m[1]}/${repo}/archive/latest/mosmix.json`); if (location.hostname === 'localhost') urls.push('data/mosmix.json');
-  for (const u of urls) { try { D.mos = await Y.getJSON(u, 1); return } catch (e) {} } };
+  for (const u of urls) { try { D.mos = await Y.getJSON(u, 1, {timeout: 15000}); return } catch (e) {} } };
 Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km?lat_lon=${Y.LAT},${Y.LON}&parameters=rr,t2m,rh2m,pt,ff&output_format=geojson`);
   const P = j.features[0].properties.parameters, t = j.timestamps.map(s => Date.parse(s) / 1000); let prev = 0;
   D.nc = t.map((ts, i) => { const c = P.rr.data[i] ?? prev, rr = Math.max(0, c - prev); prev = c; return {t: ts, rr, T: P.t2m.data[i], RH: P.rh2m.data[i], pt: P.pt.data[i], ff: P.ff.data[i]} });
@@ -99,7 +137,7 @@ Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub
 
 /* main computation */
 Y.compute = () => {
-  const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length;
+  mergeEco(); const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length, Q = S.q || 0.5;
   const res = Y.MODELS.map(m => { const get = n => h[n + '_' + m.id]; const prof = T.map((t, i) => (t - now) / 3600 > m.maxLead ? null : Y.profileFrom(get, i, Y.ELEV));
     // model minus measured temperature at each station height, per hour
     const diffs = T.map((t, i) => { if (t > now || !prof[i]) return null; const ob = D.obs?.[t]; if (!ob) return null;
@@ -121,7 +159,7 @@ Y.compute = () => {
       // the station correction already contains the cooling of its window: add only what changed since then
       const ce = use ? Math.max(0, cool[i] - w * b.cbar) : cool[i]; coolEff.push(ce);
       const col = Y.column(P, b.at, w, ce); cols.push(col);
-      z50.push(Y.levelOf(col.P, 0.5)); z20.push(Y.levelOf(col.P, 0.2)); z80.push(Y.levelOf(col.P, 0.8));
+      z50.push(Y.levelOf(col.P, Q)); z20.push(Y.levelOf(col.P, 0.2)); z80.push(Y.levelOf(col.P, 0.8));
       const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); let warm = false; for (let k = k0 + 1; k < Math.min(nZ, k0 + 100); k++) if (col.T[k] > 1) warm = true;
       fz.push(col.T[k0] < 0 && warm) });
     return {...m, b: bNow, cool: coolEff, cols, z50, z20, z80, fz} });
@@ -134,8 +172,8 @@ Y.compute = () => {
     for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])); RR[k] = Y.median(act.map(m => m.cols[i].RH[k])) } Pm.push(P); Tm.push(TT); Rm.push(RR) }
   // measured snowline: p(snow) from station T and RH, crossing 50 %
   const obs = T.map(t => { const ob = D.obs?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
-    const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < 0.5) return {z: pts.at(-1).z, above: true};
-    for (let k = pts.length - 2; k >= 0; k--) if (p[k] < 0.5) return {z: pts[k].z + (0.5 - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
+    const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < Q) return {z: pts.at(-1).z, above: true};
+    for (let k = pts.length - 2; k >= 0; k--) if (p[k] < Q) return {z: pts[k].z + (Q - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
     return {z: pts[0].z, below: true} });
   Y.C = {times: T, now, res, cons, c20, c80, Pm, Tm, Rm, prec, fz: fzc, cool: coolm, obs};
   return Y.C };
