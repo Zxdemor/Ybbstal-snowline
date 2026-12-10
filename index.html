@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ybbstal snowline</title>
+<meta name="description" content="Live snowline, precipitation amount and type forecast for the Ybbstal around Hollenstein an der Ybbs, combining several open weather models with avalanche-service and private weather stations.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, exact, like an avalanche service's morning sheet.
+   IDEA: a time–height board: when and down to which altitude does it snow above Hollenstein.
+   PICTURE: the snowline chart itself, valley and summit heights ruled across it, precipitation below.
+   COLOUR and TYPE: white ground, slate ink, one deep slate band; model lines in the validated categorical order. Schibsted Grotesk.
+   LAYOUT: headline figures, the big chart, 6-hour table, stations profile, 10-day outlook, settings, method. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#15191d);--ink:light-dark(#1b242c,#e9edf0);--ink2:light-dark(#5d6973,#9aa6af);--rule:light-dark(#e3e7ea,#2b333a);
+--band:light-dark(#1f2d38,#0e1418);--bandink:#eef3f6;--panel:light-dark(#f4f6f7,#1c2227);
+--m1:light-dark(#257de0,#338ced);--m2:light-dark(#f47230,#e76624);--m3:light-dark(#00b894,#00a888);--m4:light-dark(#f2a600,#d28e05);--m5:light-dark(#ee7fac,#e24d8b);
+--rain:light-dark(#1b64be,#519ced);--mix:light-dark(#6a4ce2,#9887ef);--snow:light-dark(#00a3c4,#4cc9e6);--warn:#dc3c3d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.6vw,46px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;margin:0 0 6px}p{margin:0 0 10px}.sub{color:var(--ink2);font-size:14px}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}th{font-weight:600;color:var(--ink2);font-size:13px}
+button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:9px 12px;min-height:44px}button{cursor:pointer;font-weight:600}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--m1);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:var(--bandink)}.top .sub{color:#a9bac6}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;margin-top:22px}
+.kpi{border-top:1px solid #4a5d6b;padding-top:10px}.kpi b{display:block;font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:700}.kpi span{font-size:13px;color:#a9bac6}
+.status{font-size:13px;color:#a9bac6;margin-top:16px}.status.err{color:#ffb4a8}
+</style>
+<header class="band top"><div class="wrap">
+  <h1 id="headline">Snowline above Hollenstein an der Ybbs</h1>
+  <p class="sub" id="subline">Loading forecasts from five weather models and the stations around the valley…</p>
+  <div class="kpis">
+    <div class="kpi"><b id="k-now">–</b><span>Snowline now, from stations</span></div>
+    <div class="kpi"><b id="k-low">–</b><span>Lowest forecast snowline, next 48 h</span></div>
+    <div class="kpi"><b id="k-pr">–</b><span>Precipitation in Hollenstein, next 48 h</span></div>
+    <div class="kpi"><b id="k-ns">–</b><span>Fresh snow next 48 h · 460 / 1000 / 1500 m</span></div>
+  </div>
+  <div class="status" id="status">Starting…</div>
+</div></header>
+
+<style>
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2);margin:8px 0 4px}
+.legend i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.legend i.sq{width:10px;height:10px;border-radius:2px}
+#main{min-height:440px}#prec{min-height:150px}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.4;box-shadow:0 4px 18px #0002;display:none;z-index:5;min-width:190px}
+.tip b{font-weight:600}.tip .r{display:flex;justify-content:space-between;gap:12px}
+</style>
+<section class="band" id="chart-sec"><div class="wrap">
+  <h2>When and how low does it snow</h2>
+  <p class="sub">Snowline = height where the wet-bulb temperature reaches the threshold (default +1.0 °C), worked out from each model's temperature and humidity at height. The thick line is the median of the models after correcting them against the valley stations. The dots show the snowline measured by the stations over the past 24 h. It only matters while precipitation is falling.</p>
+  <div class="legend" id="legend"></div>
+  <div class="fig" id="main"><svg id="svgMain"></svg><div class="tip" id="tip"></div></div>
+  <div class="legend"><span><i class="sq" style="background:var(--rain)"></i>Rain</span><span><i class="sq" style="background:var(--mix)"></i>Rain and snow</span><span><i class="sq" style="background:var(--snow)"></i>Snow</span><span>at 460 m (Hollenstein village), median of models, mm per hour</span></div>
+  <div class="fig" id="prec"><svg id="svgPrec"></svg></div>
+</div></section>
+
+<style>.tagS{color:var(--snow);font-weight:600}.tagR{color:var(--rain);font-weight:600}.tagM{color:var(--mix);font-weight:600}.fz{color:var(--warn);font-weight:600}</style>
+<section class="band" id="blocks-sec" style="background:var(--panel)"><div class="wrap">
+  <h2>Next three days in 6-hour steps</h2>
+  <p class="sub">Precipitation and snowline are the model median; the range shows the spread between models. Fresh snow assumes 1 cm per mm of water and ignores melting and settling.</p>
+  <div class="scroll"><table id="tblBlocks"><thead><tr><th>Time</th><th>Precip</th><th>Snowline</th><th>Model range</th><th>460 m</th><th>1000 m</th><th>1500 m</th><th>Fresh snow 460 / 1000 / 1500</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section class="band" id="stations-sec"><div class="wrap">
+  <h2>Stations right now</h2>
+  <p class="sub">Wet-bulb temperature by height from the avalanche-service and GeoSphere stations around the valley, plus any Ecowitt stations you add below. Filled dots (●) are the Ybbstal stations used for the measured snowline and the model correction; hollow dots are neighbouring stations, shown for comparison. Where the profile crosses the threshold line is the current snowline. The dashed line is the corrected model median for this hour.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;align-items:start">
+    <div class="fig" id="prof" style="min-height:380px"><svg id="svgProf"></svg></div>
+    <div class="scroll"><table id="tblSt"><thead><tr><th>Station</th><th>m</th><th>Temp</th><th>RH</th><th>Wet-bulb</th><th>Snow</th><th>24 h</th><th>Age</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</div></section>
+
+<style>.dbar{position:relative;height:14px;background:var(--rule);border-radius:3px;min-width:120px}.dbar>span{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--m1);opacity:.35}.dbar>em{position:absolute;top:-2px;bottom:-2px;width:3px;margin-left:-1px;background:var(--ink);border-radius:2px}</style>
+<section class="band" id="ens-sec" style="background:var(--panel)"><div class="wrap">
+  <h2>Ten-day outlook from the ECMWF ensemble</h2>
+  <p class="sub">51 ECMWF runs that differ slightly. For each day: snowline during precipitation (median, bar = middle 80 % of runs), precipitation (median and middle 80 %), and the share of runs with at least 1 cm of fresh snow in Hollenstein. Not station-corrected.</p>
+  <div class="scroll"><table id="tblEns"><thead><tr><th>Day</th><th>Snowline</th><th style="text-align:left">400 ——— 2000 m</th><th>Precip</th><th>Range</th><th>≥1 cm snow in Hollenstein</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<style>.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}.field{display:grid;gap:4px;margin-bottom:12px}.field label{font-size:13px;color:var(--ink2)}.eco li{margin-bottom:6px}.note{font-size:13px;color:var(--ink2)}</style>
+<section class="band" id="settings-sec"><div class="wrap grid2">
+  <div>
+    <h2>Settings</h2>
+    <div class="field"><label for="thr">Wet-bulb threshold for the snowline (°C)</label><input id="thr" type="number" step="0.1" min="0" max="2" value="1.0"></div>
+    <div class="field"><label for="bandw">Rain-and-snow zone, ± metres around the snowline</label><input id="bandw" type="number" step="25" min="0" max="300" value="100"></div>
+    <div class="field"><label for="corr">Correct models with the valley stations</label><select id="corr"><option value="1">Yes, fading out over about a day</option><option value="0">No, raw model profiles</option></select></div>
+    <button id="reload">Reload all data</button>
+  </div>
+  <div>
+    <h2>Your Ecowitt stations</h2>
+    <p class="note">Keys are saved only in this browser (local storage) and sent only to api.ecowitt.net. Create them at ecowitt.net → User → Private Center → API key / Application key.</p>
+    <form id="ecoForm" class="grid2" style="gap:8px 12px">
+      <div class="field"><label for="eName">Name</label><input id="eName" required placeholder="My station"></div>
+      <div class="field"><label for="eAlt">Elevation (m)</label><input id="eAlt" type="number" required></div>
+      <div class="field"><label for="eApp">Application key</label><input id="eApp" required autocomplete="off"></div>
+      <div class="field"><label for="eApi">API key</label><input id="eApi" required autocomplete="off"></div>
+      <div class="field"><label for="eMac">Device MAC</label><input id="eMac" required placeholder="AA:BB:CC:DD:EE:FF"></div>
+      <div class="field" style="align-self:end"><button type="submit">Add station</button></div>
+    </form>
+    <ul class="eco" id="ecoList"></ul>
+  </div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap">
+  <h2>How this works</h2>
+  <p class="sub">Models (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 2 km (48 h), DWD ICON-EU 7 km (5 days), ECMWF IFS 0.25° and ECMWF AIFS (10 days). For each hour, temperature and humidity at the valley floor in the village (460 m) and on the pressure levels up to 700 hPa give a wet-bulb profile; the snowline is where it crosses the threshold. A warm layer above sub-zero valley air is flagged as a freezing-rain risk (⚠). The station correction compares each model with the measured wet-bulb temperature at Hollenstein, Königsberg, Hochkar, Lunz and Waidhofen over the last 6 hours, separately below and above about 800 m, and subtracts that error, fading it out with a 12-hour half-life.</p>
+  <p class="sub">Stations: avalanche warning service Lower Austria / Hydrographischer Dienst NÖ / GeoSphere Austria via lawinen.at, CC BY 4.0. Forecasts: Open-Meteo.com (CC BY 4.0) with data from GeoSphere Austria, DWD and ECMWF. This is an experimental tool, not an official forecast.</p>
+</div></section>
+
+<script>
+{
+const LAT=47.803,LON=14.772,ELEV=460,H_HOUR=3600;
+const MODELS=[
+ {id:'geosphere_seamless',name:'C-LAEF',c:'--m1',maxLead:60},
+ {id:'icon_d2',name:'ICON-D2',c:'--m2',maxLead:48},
+ {id:'icon_eu',name:'ICON-EU',c:'--m3',maxLead:120},
+ {id:'ecmwf_ifs025',name:'ECMWF IFS',c:'--m4',maxLead:240},
+ {id:'ecmwf_aifs025_single',name:'ECMWF AIFS',c:'--m5',maxLead:240}];
+const LEVELS=[1000,975,950,925,900,850,800,700];
+const CORR_IDS=['HOYB2','KOHO2','HOSO2','HOGE1','LUNZ1','WAID1'];
+const REFS=[{z:460,n:'Hollenstein village 460 m'},{z:1001,n:'Königsberg 1001 m'},{z:1492,n:'Hochkar 1492 m'},{z:1769,n:'Hochkar summit area 1769 m'}];
+const $=id=>document.getElementById(id);
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim()||'#888';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtT=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',weekday:'short',hour:'2-digit',minute:'2-digit'});
+const fmtD=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',weekday:'short',day:'numeric',month:'short'});
+const fmtH=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',hour:'2-digit',hourCycle:'h23'});
+const localOff=t=>((+fmtH.format(new Date(t*1000))-new Date(t*1000).getUTCHours()+24)%24)*3600;
+const alignLocal6=t=>{const o=localOff(t);return Math.ceil((t+o)/21600)*21600-o};
+const dayKey=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Vienna'}).format(new Date(t*1000));
+const store={get(k,d){try{const v=localStorage.getItem('ybbs.'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('ybbs.'+k,JSON.stringify(v))}catch(e){}}};
+const S=Object.assign({thr:1.0,band:100,corr:1},store.get('settings',{}));
+$('thr').value=S.thr;$('bandw').value=S.band;$('corr').value=String(S.corr);
+let eco=store.get('ecowitt',[]);
+const D={det:null,ens:null,stations:[],obsHourly:{},eco:[],t0:0};
+const status=(m,err)=>{const e=$('status');e.textContent=m;e.className='status'+(err?' err':'')};
+
+/* ---------- physics ---------- */
+const esat=T=>6.112*Math.exp(17.67*T/(T+243.5));
+const pOfZ=z=>1013.25*Math.pow(1-2.25577e-5*z,5.25588);
+function wetbulb(T,RH,p){if(T==null||RH==null)return null;const e=Math.min(RH,100)/100*esat(T);let lo=T-40,hi=T;
+ for(let i=0;i<40;i++){const m=(lo+hi)/2;const f=esat(m)-0.00066*(1+0.00115*m)*p*(T-m)-e;if(f>0)hi=m;else lo=m}return (lo+hi)/2}
+function crossing(pts,thr){ // pts ascending z, {z,tw}; scan from top down
+ if(pts.length<2)return null;const n=pts.length;
+ if(pts[n-1].tw>=thr)return {z:pts[n-1].z,above:true};
+ for(let k=n-2;k>=0;k--){if(pts[k].tw>=thr){const a=pts[k],b=pts[k+1];return {z:a.z+(thr-a.tw)*(b.z-a.z)/(b.tw-a.tw)}}}
+ const a=pts[0],b=pts[1];const lapse=(b.tw-a.tw)/(b.z-a.z||1);
+ let z=lapse<-1e-4?a.z+(thr-a.tw)/lapse:a.z-300;return {z:Math.max(300,Math.min(z,a.z)),below:true}}
+function interpTw(pts,z){if(!pts.length)return null;if(z<=pts[0].z)return pts[0].tw;for(let i=1;i<pts.length;i++)if(z<=pts[i].z){const a=pts[i-1],b=pts[i];return a.tw+(b.tw-a.tw)*(z-a.z)/(b.z-a.z)}return pts[pts.length-1].tw}
+const median=a=>{const s=a.filter(v=>v!=null&&isFinite(v)).sort((x,y)=>x-y);if(!s.length)return null;const m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+const quant=(a,q)=>{const s=a.filter(v=>v!=null&&isFinite(v)).sort((x,y)=>x-y);if(!s.length)return null;const i=(s.length-1)*q,l=Math.floor(i);return s[l]+(s[Math.min(l+1,s.length-1)]-s[l])*(i-l)};
+function profileFrom(get,i){ // get(name) -> array
+ const pts=[];const T2=get('temperature_2m')?.[i],R2=get('relative_humidity_2m')?.[i];
+ if(T2!=null&&R2!=null){const ps=get('surface_pressure')?.[i]??pOfZ(ELEV);pts.push({z:ELEV,T:T2,tw:wetbulb(T2,R2,ps)})}
+ for(const L of LEVELS){const z=get('geopotential_height_'+L+'hPa')?.[i],T=get('temperature_'+L+'hPa')?.[i],R=get('relative_humidity_'+L+'hPa')?.[i];
+  if(z!=null&&T!=null&&R!=null&&z>ELEV+40)pts.push({z,T,tw:wetbulb(T,R,L)})}
+ pts.sort((a,b)=>a.z-b.z);return pts.length>=2?pts:null}
+function warmNose(pts){if(!pts||pts[0].z>ELEV+10)return false;return pts[0].tw<0&&pts.slice(1).some(p=>p.z<ELEV+2500&&p.T>1)}
+const snowFrac=(h,sl)=>sl==null?0:Math.max(0,Math.min(1,(h-(sl-S.band))/(2*S.band||1)));
+const typeAt=(h,sl)=>{const f=snowFrac(h,sl);return f>=0.85?'S':f<=0.15?'R':'M'};
+
+/* ---------- data loading ---------- */
+async function getJSON(u,tries=2){try{const r=await fetch(u);if(!r.ok)throw new Error(r.status+' '+u.split('?')[0]);return await r.json()}catch(e){if(tries>1){await new Promise(r=>setTimeout(r,1500));return getJSON(u,tries-1)}throw e}}
+async function loadDet(){
+ const vars=['temperature_2m','relative_humidity_2m','surface_pressure','precipitation','snowfall','snowfall_height','freezing_level_height'];
+ for(const L of LEVELS)vars.push('temperature_'+L+'hPa','relative_humidity_'+L+'hPa','geopotential_height_'+L+'hPa');
+ const u=`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&elevation=${ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&models=${MODELS.map(m=>m.id).join(',')}&hourly=${vars.join(',')}`;
+ D.det=(await getJSON(u)).hourly}
+async function loadEns(){
+ const vars=['temperature_2m','relative_humidity_2m','precipitation'];
+ for(const L of [1000,925,850,700])vars.push('temperature_'+L+'hPa','relative_humidity_'+L+'hPa','geopotential_height_'+L+'hPa');
+ const u=`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${LAT}&longitude=${LON}&elevation=${ELEV}&forecast_days=10&timeformat=unixtime&models=ecmwf_ifs025&hourly=${vars.join(',')}`;
+ D.ens=(await getJSON(u)).hourly}
+async function loadSmet(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status);
+ const txt=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+ const lines=txt.split('\n');let fields=[],nod=-999,inData=false;const rows=[];
+ for(const ln of lines){const l=ln.trim();if(!l)continue;if(l==='[DATA]'){inData=true;continue}
+  if(!inData){const m=l.match(/^(\w+)\s*=\s*(.*)$/);if(m){if(m[1]==='fields')fields=m[2].trim().split(/\s+/);if(m[1]==='nodata')nod=+m[2]}continue}
+  const p=l.split(/\s+/);const o={t:Date.parse(p[0])/1000};fields.forEach((f,i)=>{if(i){const v=+p[i];o[f]=(v===nod||isNaN(v))?null:v}});rows.push(o)}
+ return rows}
+async function loadStations(){
+ const gj=await getJSON('https://lawinen.at/smet/noe/stations_noe.geojson');
+ const near=[];for(const f of gj.features){const [lon,lat,z]=f.geometry.coordinates;const p=f.properties;
+  const d=Math.hypot((lat-LAT)*111,(lon-LON)*111*Math.cos(LAT*Math.PI/180));if(d<33)near.push({id:p.shortName,name:p.name,z,d,p,url:(p.dataURLs||[])[0]})}
+ near.sort((a,b)=>a.z-b.z);D.stations=near;
+ const ser=await Promise.all(near.filter(s=>CORR_IDS.includes(s.id)&&s.url).map(s=>loadSmet(s.url).then(rows=>[s,rows]).catch(()=>[s,[]])));
+ const H={};for(const [s,rows] of ser)for(const r of rows){if(r.t%H_HOUR!==0||r.TA==null||r.RH==null)continue;(H[r.t]??={})[s.id]={z:s.z,tw:wetbulb(r.TA-273.15,r.RH*100,pOfZ(s.z))}}
+ D.obsHourly=H}
+async function loadEco(){D.eco=await Promise.all(eco.map(async e=>{try{
+ const u=`https://api.ecowitt.net/api/v3/device/real_time?application_key=${encodeURIComponent(e.app)}&api_key=${encodeURIComponent(e.api)}&mac=${encodeURIComponent(e.mac)}&call_back=outdoor&temp_unitid=1`;
+ const j=await getJSON(u);if(j.code!==0)return {...e,err:j.msg||'error'};const o=j.data.outdoor;
+ const T=+o.temperature.value,RH=+o.humidity.value;return {...e,T,RH,tw:wetbulb(T,RH,pOfZ(e.alt)),t:+o.temperature.time}}catch(err){return {...e,err:err.message}}}))}
+
+/* ---------- computation ---------- */
+function compute(){
+ const h=D.det,times=h.time,now=Date.now()/1000;D.t0=now;
+ const get=m=>n=>h[n+'_'+m];
+ const res=MODELS.map(m=>({...m,prof:times.map((t,i)=>{const lead=(t-now)/3600;if(lead>m.maxLead)return null;return profileFrom(get(m.id),i)})}));
+ // station bias per model from last 6 h
+ for(const m of res){let lo=[],hi=[];
+  times.forEach((t,i)=>{if(t>now||t<now-6*H_HOUR||!m.prof[i])return;const ob=D.obsHourly[t];if(!ob)return;
+   for(const id in ob){const o=ob[id];const mt=interpTw(m.prof[i],o.z);if(mt==null)continue;(o.z<800?lo:hi).push(mt-o.tw)}});
+  const bl=lo.length?lo.reduce((a,b)=>a+b)/lo.length:null,bh=hi.length?hi.reduce((a,b)=>a+b)/hi.length:null;
+  m.bLow=Math.max(-4,Math.min(4,bl??bh??0));m.bHigh=Math.max(-4,Math.min(4,bh??bl??0));m.nBias=lo.length+hi.length}
+ for(const m of res){m.sl=[];m.slRaw=[];m.fz=[];
+  times.forEach((t,i)=>{const P=m.prof[i];if(!P){m.sl.push(null);m.slRaw.push(null);m.fz.push(false);return}
+   const lead=Math.max(0,(t-now)/3600),w=S.corr&&m.nBias?Math.pow(0.5,lead/12):0;
+   const pc=P.map(p=>{const f=Math.max(0,Math.min(1,(p.z-600)/800));return {...p,tw:p.tw-w*((1-f)*m.bLow+f*m.bHigh)}});
+   m.slRaw.push(crossing(P,S.thr));m.sl.push(crossing(pc,S.thr));m.fz.push(warmNose(pc));m.profC??=[];m.profC[i]=pc})}
+ const cons=times.map((t,i)=>median(res.map(m=>m.sl[i]?.z)));
+ const prec=times.map((t,i)=>median(res.map(m=>{const v=h['precipitation_'+m.id]?.[i];return m.prof[i]&&v!=null?v:null})));
+ const fz=times.map((t,i)=>res.filter(m=>m.fz[i]).length>=2);
+ const obs=times.map(t=>{const ob=D.obsHourly[t];if(!ob||t>now)return null;const pts=Object.values(ob).sort((a,b)=>a.z-b.z);return pts.length>=3?crossing(pts,S.thr):null});
+ D.c={times,res,cons,prec,fz,obs,now}}
+function computeEns(){
+ const h=D.ens,times=h.time;const mem=['']; for(let k=1;k<=50;k++)mem.push('_member'+String(k).padStart(2,'0'));
+ const days={};
+ for(const sfx of mem){const get=n=>h[n+sfx];const dd={};
+  times.forEach((t,i)=>{const P=profileFrom(get,i);const pr=get('precipitation')?.[i];if(!P||pr==null)return;const sl=crossing(P,S.thr).z;const k=dayKey(t);
+   const o=dd[k]??={p:0,slP:[],sl:[],snow:0};o.p+=pr;o.sl.push(sl);if(pr>=0.1)o.slP.push(sl);o.snow+=pr*snowFrac(ELEV,sl)});
+  for(const k in dd){const o=dd[k],a=days[k]??={p:[],sl:[],snow:[],t:null};a.p.push(o.p);a.sl.push(o.slP.length>=2?median(o.slP):median(o.sl));a.snow.push(o.snow)}}
+ const keys=Object.keys(days).sort();const today=dayKey(Date.now()/1000);
+ D.e=keys.filter(k=>k>=today).map(k=>{const a=days[k];return {k,slm:median(a.sl),sl10:quant(a.sl,.1),sl90:quant(a.sl,.9),pm:median(a.p),p10:quant(a.p,.1),p90:quant(a.p,.9),ps:a.snow.filter(v=>v>=1).length/a.snow.length}})}
+
+/* ---------- rendering ---------- */
+const m0=v=>v==null?'–':Math.round(v/10)*10+' m';
+function slTxt(c){if(!c)return '–';if(c.below)return 'valley floor';if(c.above)return 'above '+m0(c.z);return m0(c.z)}
+function renderKpis(){const c=D.c,now=c.now;const idx=c.times.map((t,i)=>i).filter(i=>c.times[i]>now&&c.times[i]<=now+48*H_HOUR);
+ const lastObs=[...c.obs].reverse().find(o=>o);$('k-now').textContent=lastObs?slTxt(lastObs):'–';
+ const wet=idx.filter(i=>(c.prec[i]??0)>=0.1);const pool=(wet.length?wet:idx).map(i=>c.cons[i]).filter(v=>v!=null);
+ $('k-low').textContent=pool.length?(Math.min(...pool)<=ELEV+20?'valley floor':m0(Math.min(...pool))):'–';
+ const ptot=idx.reduce((a,i)=>a+(c.prec[i]??0),0);$('k-pr').textContent=ptot.toFixed(1)+' mm';
+ const ns=[ELEV,1000,1500].map(z=>idx.reduce((a,i)=>a+(c.prec[i]??0)*snowFrac(z,c.cons[i]),0));$('k-ns').textContent=ns.map(v=>Math.round(v)).join(' / ')+' cm';
+ const first=idx.find(i=>(c.prec[i]??0)>=0.2&&typeAt(ELEV,c.cons[i])!=='R');
+ $('subline').textContent=first!=null?`Snow likely reaching Hollenstein from ${fmtT.format(new Date(c.times[first]*1000))}.`:(wet.length?'Precipitation expected; at 495 m mostly as rain over the next 48 h.':'No significant precipitation expected in the next 48 h.')}
+function renderLegend(){$('legend').innerHTML=D.c.res.map(m=>`<span><i style="background:var(${m.c})"></i>${esc(m.name)}${m.nBias?` <span style="opacity:.8">(${m.bLow>=0?'+':''}${m.bLow.toFixed(1)} / ${m.bHigh>=0?'+':''}${m.bHigh.toFixed(1)} K)</span>`:''}</span>`).join('')+`<span><i style="background:var(--ink);height:4px"></i>Model median, corrected</span><span><i class="sq" style="background:var(--ink);border-radius:50%"></i>Measured by stations</span>`}
+function xr(W,padL,padR){const c=D.c;const t0=c.now-24*H_HOUR,t1=c.now+72*H_HOUR;return {t0,t1,x:t=>padL+(t-t0)/(t1-t0)*(W-padL-padR)}}
+function drawMain(){const s=$('svgMain'),W=s.clientWidth,H=s.clientHeight;if(!W||!D.c)return;const c=D.c,narrow=W<520;
+ const padL=narrow?40:52,padR=narrow?8:150,padT=10,padB=26,zmin=300,zmax=2200;const X=xr(W,padL,padR);const y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(H-padT-padB);
+ let g='';for(let z=400;z<=2200;z+=200)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(z)}" y2="${y(z)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
+ for(let t=alignLocal6(X.t0);t<=X.t1;t+=21600){const hr=+fmtH.format(new Date(t*1000));const lbl=hr===0?fmtD.format(new Date(t*1000)).split(' ').slice(0,2).join(' '):(narrow?'':String(hr).padStart(2,'0'));
+  g+=`<line x1="${X.x(t)}" x2="${X.x(t)}" y1="${padT}" y2="${H-padB}" stroke="var(--rule)" ${hr===0?'':'stroke-dasharray="2 4"'}/>${lbl?`<text x="${X.x(t)}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(lbl)}</text>`:''}`}
+ for(const r of REFS)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(r.z)}" y2="${y(r.z)}" stroke="var(--ink2)" stroke-width="1" stroke-dasharray="6 3"/>`+(narrow?'':`<text x="${W-padR+6}" y="${y(r.z)+4}" font-size="11" fill="var(--ink2)">${esc(r.n)}</text>`);
+ g+=`<line x1="${X.x(c.now)}" x2="${X.x(c.now)}" y1="${padT}" y2="${H-padB}" stroke="var(--ink)" stroke-width="1"/><text x="${X.x(c.now)+4}" y="${padT+10}" font-size="11" fill="var(--ink)">now</text>`;
+ const path=arr=>{let d='',on=false;c.times.forEach((t,i)=>{const v=arr[i];if(v==null||t<X.t0||t>X.t1){on=false;return}d+=(on?'L':'M')+X.x(t).toFixed(1)+' '+y(Math.max(zmin,v)).toFixed(1);on=true});return d};
+ // mix band around consensus
+ let band='';const pts=c.times.map((t,i)=>[t,c.cons[i]]).filter(([t,v])=>v!=null&&t>=X.t0&&t<=X.t1);
+ if(pts.length>1)band=`<path d="M${pts.map(([t,v])=>X.x(t)+' '+y(Math.min(zmax,v+S.band))).join('L')}L${pts.reverse().map(([t,v])=>X.x(t)+' '+y(Math.max(zmin,v-S.band))).join('L')}Z" fill="var(--mix)" opacity=".12"/>`;
+ let lines=c.res.map(m=>`<path d="${path(m.sl.map(v=>v?.z))}" fill="none" stroke="var(${m.c})" stroke-width="2" stroke-linejoin="round"/>`).join('');
+ lines+=`<path d="${path(c.cons)}" fill="none" stroke="var(--bg)" stroke-width="7" stroke-linejoin="round"/><path d="${path(c.cons)}" fill="none" stroke="var(--ink)" stroke-width="3.5" stroke-linejoin="round"/>`;
+ let dots='';c.times.forEach((t,i)=>{const o=c.obs[i];if(!o||t<X.t0)return;dots+=`<circle cx="${X.x(t)}" cy="${y(Math.max(zmin,o.z))}" r="4.5" fill="${o.below||o.above?'var(--bg)':'var(--ink)'}" stroke="var(--ink)" stroke-width="1.5"/>`});
+ let fz='';c.times.forEach((t,i)=>{if(c.fz[i]&&t>=X.t0)fz+=`<text x="${X.x(t)}" y="${y(zmin)-4}" text-anchor="middle" font-size="12" fill="var(--warn)">⚠</text>`});
+ s.innerHTML=g+band+lines+dots+fz+`<line id="xh" y1="${padT}" y2="${H-padB}" stroke="var(--ink2)" visibility="hidden"/>`;
+ s.onpointermove=e=>{const r=s.getBoundingClientRect(),px=e.clientX-r.left;let bi=-1,bd=1e9;c.times.forEach((t,i)=>{const d=Math.abs(X.x(t)-px);if(d<bd&&t>=X.t0&&t<=X.t1){bd=d;bi=i}});if(bi<0)return;
+  const xh=s.querySelector('#xh');xh.setAttribute('x1',X.x(c.times[bi]));xh.setAttribute('x2',X.x(c.times[bi]));xh.setAttribute('visibility','visible');
+  const tip=$('tip');tip.innerHTML=`<b>${esc(fmtT.format(new Date(c.times[bi]*1000)))}</b><div class="r"><span>Median, corrected</span><b>${m0(c.cons[bi])}</b></div>`+(c.obs[bi]?`<div class="r"><span>Measured</span><b>${esc(slTxt(c.obs[bi]))}</b></div>`:'')+
+   c.res.map(m=>`<div class="r"><span style="color:var(${m.c})">${esc(m.name)}</span><span>${m0(m.sl[bi]?.z)}${D.det['snowfall_height_'+m.id]?.[bi]!=null?' · model '+m0(D.det['snowfall_height_'+m.id][bi]):''}</span></div>`).join('')+
+   `<div class="r"><span>Precip 460 m</span><span>${(c.prec[bi]??0).toFixed(1)} mm</span></div>`+(c.fz[bi]?'<div class="fz">Freezing-rain risk in the valley</div>':'');
+  tip.style.display='block';const tx=Math.min(px+14,W-tip.offsetWidth-4);tip.style.left=Math.max(4,tx<px&&px-tip.offsetWidth-14>0?px-tip.offsetWidth-14:tx)+'px';tip.style.top='8px'};
+ s.onpointerleave=()=>{$('tip').style.display='none';s.querySelector('#xh')?.setAttribute('visibility','hidden')}}
+function drawPrec(){const s=$('svgPrec'),W=s.clientWidth,H=s.clientHeight;if(!W||!D.c)return;const c=D.c,narrow=W<520;
+ const padL=narrow?40:52,padR=narrow?8:150,padT=8,padB=20;const X=xr(W,padL,padR);const mx=Math.max(2,...c.prec.filter(v=>v!=null));const y=v=>padT+(1-v/mx)*(H-padT-padB);
+ const bw=Math.max(1,(X.x(X.t0+H_HOUR)-X.x(X.t0))-1);let g='';
+ for(const v of [mx/2,mx])g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${v.toFixed(1)}</text>`;
+ g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink2)"/><line x1="${X.x(c.now)}" x2="${X.x(c.now)}" y1="${padT}" y2="${H-padB}" stroke="var(--ink)"/>`;
+ c.times.forEach((t,i)=>{const v=c.prec[i];if(!v||t<X.t0+H_HOUR||t>X.t1)return;const ty=typeAt(ELEV,c.cons[i]);const col=ty==='S'?'--snow':ty==='M'?'--mix':'--rain';
+  g+=`<rect x="${X.x(t)-bw}" y="${y(v)}" width="${bw}" height="${Math.max(1,y(0)-y(v))}" rx="1.5" fill="var(${col})"><title>${esc(fmtT.format(new Date(t*1000)))}: ${v.toFixed(1)} mm</title></rect>`});
+ s.innerHTML=g}
+function renderBlocks(){const c=D.c,tb=$('tblBlocks').tBodies[0];let rows='';const start=alignLocal6(c.now);const hh=t=>fmtH.format(new Date(t*1000)).padStart(2,'0');const wd=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',weekday:'short'});
+ for(let b=start;b<start+72*H_HOUR;b+=21600){const idx=c.times.map((t,i)=>i).filter(i=>c.times[i]>b&&c.times[i]<=b+21600);if(!idx.length)continue;
+  const p=idx.reduce((a,i)=>a+(c.prec[i]??0),0);const wet=idx.filter(i=>(c.prec[i]??0)>=0.1);const use=wet.length?wet:idx;
+  const sl=median(use.map(i=>c.cons[i]));const all=use.flatMap(i=>c.res.map(m=>m.sl[i]?.z)).filter(v=>v!=null);
+  const typ=z=>{if(p<0.3)return '<span class="sub">dry</span>';const f=wet.reduce((a,i)=>a+(c.prec[i])*snowFrac(z,c.cons[i]),0)/(wet.reduce((a,i)=>a+c.prec[i],0)||1);return f>=.85?'<span class="tagS">snow</span>':f<=.15?'<span class="tagR">rain</span>':'<span class="tagM">mixed</span>'};
+  const ns=[ELEV,1000,1500].map(z=>Math.round(idx.reduce((a,i)=>a+(c.prec[i]??0)*snowFrac(z,c.cons[i]),0)));const fz=idx.some(i=>c.fz[i]);
+  rows+=`<tr><td>${esc(wd.format(new Date(b*1000)))} ${hh(b)}–${hh(b+21600)==='00'?'24':hh(b+21600)}h${fz?' <span class="fz" title="Freezing-rain risk">⚠</span>':''}</td><td>${p.toFixed(1)} mm</td><td>${sl!=null&&sl<=ELEV+20?'valley floor':m0(sl)}</td><td>${all.length&&Math.max(...all)<=ELEV+20?'all at valley':all.length?(Math.min(...all)<=ELEV+20?'valley':m0(Math.min(...all)).replace(' m',''))+'–'+(Math.max(...all)<=ELEV+20?'valley':m0(Math.max(...all))):'–'}</td><td>${typ(ELEV)}</td><td>${typ(1000)}</td><td>${typ(1500)}</td><td>${ns.join(' / ')} cm</td></tr>`}
+ tb.innerHTML=rows}
+function renderStations(){const tb=$('tblSt').tBodies[0],now=Date.now()/1000;
+ const r=D.stations.map(s=>{const p=s.p,t=Date.parse(p.date)/1000;const T=p.TA!=null?p.TA-273.15:null,RH=p.RH!=null?p.RH*100:null;const tw=wetbulb(T,RH,pOfZ(s.z));
+  return {name:s.name,z:s.z,T,RH,tw,hs:p.HS,hsd:p.HSD_24,age:now-t,src:'lwd',core:CORR_IDS.includes(s.id)}});
+ for(const e of D.eco)r.push({name:e.name+' (Ecowitt)',z:+e.alt,T:e.T??null,RH:e.RH??null,tw:e.tw??null,age:e.t?now-e.t:null,err:e.err,src:'eco'});
+ r.sort((a,b)=>b.z-a.z);D.stRows=r;
+ tb.innerHTML=r.map(s=>`<tr><td>${s.core?'<b>●</b> ':''}${esc(s.name)}${s.err?` <span class="fz">${esc(s.err)}</span>`:''}</td><td>${s.z}</td><td>${s.T!=null?s.T.toFixed(1)+' °C':'–'}</td><td>${s.RH!=null?Math.round(s.RH)+' %':'–'}</td><td>${s.tw!=null?'<b>'+s.tw.toFixed(1)+' °C</b>':'–'}</td><td>${s.hs!=null?Math.round(s.hs*100)+' cm':''}</td><td>${s.hsd!=null?(s.hsd>0?'+':'')+Math.round(s.hsd*100)+' cm':''}</td><td>${s.age!=null?(s.age<5400?Math.round(s.age/60)+' min':Math.round(s.age/3600)+' h'):''}</td></tr>`).join('')}
+function drawProf(){const s=$('svgProf'),W=s.clientWidth,H=s.clientHeight;if(!W||!D.stRows||!D.c)return;const c=D.c;
+ const pts=D.stRows.filter(r=>r.tw!=null&&(r.age==null||r.age<3*H_HOUR));const padL=46,padR=10,padT=12,padB=34,zmin=300,zmax=2000;
+ const tws=pts.map(p=>p.tw);const lo=Math.floor(Math.min(-4,S.thr-3,...tws)),hi=Math.ceil(Math.max(4,S.thr+3,...tws));
+ const x=v=>padL+(v-lo)/(hi-lo)*(W-padL-padR),y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(H-padT-padB);let g='';
+ for(let z=400;z<=2000;z+=200)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(z)}" y2="${y(z)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
+ for(let v=lo;v<=hi;v+=(hi-lo>12?4:2))g+=`<text x="${x(v)}" y="${H-padB+16}" text-anchor="middle" font-size="11" fill="var(--ink2)">${v}</text>`;
+ g+=`<text x="${(padL+W-padR)/2}" y="${H-4}" text-anchor="middle" font-size="11" fill="var(--ink2)">Wet-bulb temperature °C</text>`;
+ g+=`<line x1="${x(S.thr)}" x2="${x(S.thr)}" y1="${padT}" y2="${H-padB}" stroke="var(--snow)" stroke-width="2"/><text x="${x(S.thr)+4}" y="${padT+10}" font-size="11" fill="var(--snow)">snowline threshold</text>`;
+ const iNow=c.times.reduce((b,t,i)=>Math.abs(t-c.now)<Math.abs(c.times[b]-c.now)?i:b,0);
+ const profs=c.res.map(m=>m.profC?.[iNow]).filter(Boolean);
+ if(profs.length){const zs=[];for(let z=ELEV;z<=zmax;z+=50)zs.push(z);const mp=zs.map(z=>[z,median(profs.map(p=>interpTw(p,z)))]);
+  g+=`<path d="M${mp.map(([z,v])=>x(Math.max(lo,Math.min(hi,v)))+' '+y(z)).join('L')}" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-dasharray="5 4"/>`}
+ const lw=pts.filter(p=>p.core).sort((a,b)=>a.z-b.z);
+ g+=pts.map(p=>`<circle cx="${x(p.tw)}" cy="${y(p.z)}" r="5" fill="${p.src==='eco'?'var(--m2)':p.core?'var(--ink)':'var(--bg)'}" stroke="${p.core||p.src==='eco'?'var(--bg)':'var(--ink2)'}" stroke-width="${p.core||p.src==='eco'?2:1.5}"><title>${esc(p.name)}: ${p.tw.toFixed(1)} °C at ${p.z} m</title></circle>`).join('');
+ const ob=crossing(lw.map(p=>({z:p.z,tw:p.tw})),S.thr);if(ob&&!ob.below&&!ob.above)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(ob.z)}" y2="${y(ob.z)}" stroke="var(--snow)" stroke-dasharray="3 3"/><text x="${W-padR-4}" y="${y(ob.z)-5}" text-anchor="end" font-size="12" font-weight="600" fill="var(--ink)">measured snowline ${m0(ob.z)}</text>`;
+ s.innerHTML=g}
+function renderEns(){const tb=$('tblEns').tBodies[0],zmin=400,zmax=2000,pc=v=>Math.max(0,Math.min(100,(v-zmin)/(zmax-zmin)*100));
+ tb.innerHTML=D.e.map(d=>`<tr><td>${esc(fmtD.format(new Date(d.k+'T12:00:00Z')))}</td><td>${d.slm!=null&&d.slm<=ELEV+20?'valley floor':m0(d.slm)}</td><td style="text-align:left"><div class="dbar"><span style="left:${pc(d.sl10)}%;width:${Math.max(1,pc(d.sl90)-pc(d.sl10))}%"></span><em style="left:${pc(d.slm)}%"></em></div></td><td>${d.pm.toFixed(1)} mm</td><td>${d.p10.toFixed(0)}–${d.p90.toFixed(0)} mm</td><td>${Math.round(d.ps*100)} %</td></tr>`).join('')}
+function renderEcoList(){$('ecoList').innerHTML=eco.map((e,i)=>`<li>${esc(e.name)} · ${esc(e.alt)} m · ${esc(e.mac)} <button data-i="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">None added yet.</li>'}
+
+function renderAll(){try{compute();renderKpis();renderLegend();drawMain();drawPrec();renderBlocks();renderStations();drawProf()}catch(e){status('Could not compute: '+e.message,true);console.error(e)}
+ if(D.ens){try{computeEns();renderEns()}catch(e){console.error(e)}}}
+async function loadAll(){status('Loading forecasts and stations…');
+ const jobs=[['forecast',loadDet()],['stations',loadStations()],['ensemble',loadEns()],['ecowitt',loadEco()]];
+ const r=await Promise.allSettled(jobs.map(j=>j[1]));const bad=jobs.filter((j,i)=>r[i].status==='rejected').map(j=>j[0]);
+ if(!D.det){status('Forecast data could not be loaded ('+(r[0].reason?.message||'')+'). Try Reload.',true);return}
+ renderAll();status('Updated '+fmtT.format(new Date())+(bad.length?' · could not load: '+bad.join(', '):'')+' · data: Open-Meteo, GeoSphere Austria, DWD, ECMWF, LWD/HD Niederösterreich',bad.length>0)}
+
+const ro=new ResizeObserver(()=>{drawMain();drawPrec();drawProf()});ro.observe($('main'));ro.observe($('prec'));ro.observe($('prof'));
+const onSet=()=>{S.thr=+$('thr').value||1;S.band=+$('bandw').value||0;S.corr=+$('corr').value;store.set('settings',S);if(D.det)renderAll()};
+['thr','bandw','corr'].forEach(id=>$(id).addEventListener('change',onSet));
+$('reload').addEventListener('click',loadAll);
+$('ecoForm').addEventListener('submit',async e=>{e.preventDefault();eco.push({name:$('eName').value.trim(),alt:+$('eAlt').value,app:$('eApp').value.trim(),api:$('eApi').value.trim(),mac:$('eMac').value.trim()});store.set('ecowitt',eco);e.target.reset();renderEcoList();await loadEco();if(D.det)renderAll()});
+$('ecoList').addEventListener('click',async e=>{const i=e.target.dataset?.i;if(i==null)return;eco.splice(+i,1);store.set('ecowitt',eco);renderEcoList();await loadEco();if(D.det)renderAll()});
+renderEcoList();loadAll();setInterval(loadAll,30*60*1000);
+}
+</script>
+</body>
+</html>
