@@ -1,0 +1,41 @@
+name: Archive forecasts and stations
+
+on:
+  schedule:
+    - cron: "41 2,8,14,20 * * *"   # every 6 h, after the C-LAEF runs are published
+  workflow_dispatch:               # "Run workflow" button for a manual test
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download forecasts and station data
+        run: python scripts/archive.py /tmp/out
+      - name: Commit to the "archive" branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin archive >/dev/null; then
+            git fetch --depth=1 origin archive
+            git worktree add arch FETCH_HEAD
+            cd arch && git switch -c archive
+          else
+            git worktree add --detach arch
+            cd arch && git switch --orphan archive
+          fi
+          mkdir -p archive && cp -r /tmp/out/* archive/
+          git add archive
+          git commit -q -m "archive $(date -u +%Y-%m-%dT%H%MZ)"
+          git push origin archive
