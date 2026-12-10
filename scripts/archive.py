@@ -1,16 +1,17 @@
 """Archive forecasts and station data for the Ybbstal (training data for a later MOS).
 
-Run by .github/workflows/archive.yml every 6 hours. Standard library only.
+Run by .github/workflows/archive.yml every 3 hours. Standard library only.
 Usage: python scripts/archive.py OUTDIR
-Writes OUTDIR/YYYY/MM/DD/HHMMZ/ with:
-  openmeteo_points.json.gz  5 models (C-LAEF, ICON-D2, ICON-EU, ECMWF IFS, AIFS), hourly, at Hollenstein
+Writes OUTDIR/latest/mosmix.json (read by the web pages) and OUTDIR/archive/YYYY/MM/DD/HHMMZ/ with:
+  mosmix.json.gz            DWD MOSMIX_L for Hollenstein/Königsberg (P0067, 1000 m) and Lunz (11170)
+  openmeteo_points.json.gz  (every 6 h) 5 models (C-LAEF, ICON-D2, ICON-EU, ECMWF IFS, AIFS), hourly, at Hollenstein
                             village and the valley stations, incl. pressure-level profiles
-  claef_grid.json.gz        (00-06 and 12-18 UTC runs) GeoSphere C-LAEF 1 km grid over the Ybbstal:
+  claef_grid.json.gz        (01 and 13 UTC) GeoSphere C-LAEF 1 km grid over the Ybbstal:
                             snowfall limit, precipitation, snowfall, 2 m temperature (rounded, compact)
   stations.geojson.gz       latest values of all Lower Austrian avalanche-service / GeoSphere stations
-  smet/*.smet.gz            (00-06 UTC run only) last 7 days of 10-minute data for the valley stations
+  smet/*.smet.gz            (01 UTC run only) last 7 days of 10-minute data for the valley stations
 """
-import gzip, json, sys, time, urllib.request, datetime as dt
+import gzip, io, json, re, sys, time, urllib.request, zipfile, datetime as dt
 from pathlib import Path
 
 POINTS = [  # name, lat, lon, elevation
@@ -49,10 +50,41 @@ def put(path, data):
     print(f"{path}  {path.stat().st_size / 1024:.0f} KB")
 
 
+MOS_IDS = {"P0067": "Hollenstein/Ybbs (Königsberg)", "11170": "Lunz"}
+MOS_EL = ["TTT", "Td", "RR1c", "RRS1c", "wwP", "wwS", "wwL", "wwM", "FF", "N"]
+
+
+def mosmix():
+    out = {"stations": {}}
+    for sid, name in MOS_IDS.items():
+        kmz = get(f"https://opendata.dwd.de/weather/local_forecasts/mos/MOSMIX_L/single_stations/{sid}/kml/MOSMIX_L_LATEST_{sid}.kmz")
+        z = zipfile.ZipFile(io.BytesIO(kmz)); kml = z.read(z.namelist()[0]).decode("latin-1")
+        out["issue"] = re.search(r"<dwd:IssueTime>(.*?)<", kml).group(1)
+        steps = [int(dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()) for s in re.findall(r"<dwd:TimeStep>(.*?)<", kml)]
+        lon, lat, el = map(float, re.search(r"<kml:coordinates>(.*?)<", kml).group(1).split(","))
+        st = {"name": name, "lat": lat, "lon": lon, "z": el, "t": steps}
+        for e in MOS_EL:
+            m = re.search(r'elementName="' + e + r'">\s*<dwd:value>(.*?)</dwd:value>', kml, re.S)
+            vals = m.group(1).split() if m else []
+            conv = (lambda v: round(float(v) - 273.15, 2)) if e in ("TTT", "Td") else float
+            st[e] = [None if v == "-" else conv(v) for v in vals]
+        out["stations"][sid] = st
+    return out
+
+
 def main(out):
     now = dt.datetime.now(dt.timezone.utc)
-    d = Path(out) / now.strftime("%Y/%m/%d/%H%MZ")
+    d = Path(out) / "archive" / now.strftime("%Y/%m/%d/%H%MZ")
     errors = []
+
+    # 0) DWD MOSMIX, every run
+    try:
+        mos = mosmix()
+        (Path(out) / "latest").mkdir(parents=True, exist_ok=True)
+        (Path(out) / "latest" / "mosmix.json").write_text(json.dumps(mos, separators=(",", ":")))
+        put(d / "mosmix.json.gz", mos)
+    except Exception as e:
+        errors.append(f"mosmix: {e}")
 
     # 1) Open-Meteo, all models, valley points
     v = ["temperature_2m", "relative_humidity_2m", "surface_pressure", "precipitation", "rain", "snowfall",
@@ -60,6 +92,8 @@ def main(out):
     for L in LEVELS:
         v += [f"temperature_{L}hPa", f"relative_humidity_{L}hPa", f"geopotential_height_{L}hPa"]
     try:
+        if now.hour % 6 != 1:
+            raise StopIteration
         url = ("https://api.open-meteo.com/v1/forecast?" +
                "latitude=" + ",".join(str(p[1]) for p in POINTS) +
                "&longitude=" + ",".join(str(p[2]) for p in POINTS) +
@@ -67,12 +101,14 @@ def main(out):
                f"&forecast_days=4&timeformat=unixtime&models={MODELS}&hourly=" + ",".join(v))
         res = json.loads(get(url))
         put(d / "openmeteo_points.json.gz", {"fetched": now.isoformat(), "points": POINTS, "data": res})
+    except StopIteration:
+        pass
     except Exception as e:
         errors.append(f"open-meteo: {e}")
 
     # 2) C-LAEF grid (twice a day to keep the archive small)
     try:
-        if not (now.hour < 6 or 12 <= now.hour < 18):
+        if now.hour not in (1, 13):
             raise StopIteration
         url = ("https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km?parameters=snowlmt,tp,sf,2t"
                f"&bbox={BBOX[0]},{BBOX[1]},{BBOX[2]},{BBOX[3]}&output_format=geojson")
@@ -101,7 +137,7 @@ def main(out):
     try:
         gj = get("https://lawinen.at/smet/noe/stations_noe.geojson")
         put(d / "stations.geojson.gz", gj)
-        if now.hour < 6:
+        if now.hour == 1:
             for f in json.loads(gj)["features"]:
                 p = f["properties"]
                 if p.get("shortName") in SMET_IDS and p.get("dataURLs"):
@@ -113,7 +149,7 @@ def main(out):
         print("ERRORS:", *errors, sep="\n  ")
         (d / "errors.txt").parent.mkdir(parents=True, exist_ok=True)
         (d / "errors.txt").write_text("\n".join(errors))
-    return 1 if len(errors) == 3 else 0
+    return 1 if len(errors) >= 3 else 0
 
 
 if __name__ == "__main__":

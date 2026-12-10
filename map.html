@@ -30,7 +30,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 <header class="band top"><div class="wrap">
   <nav class="nav"><a href="index.html">Snowline forecast</a><b>Snow map &amp; cross-sections</b></nav>
   <h1>Where it snows in the Ybbstal</h1>
-  <p class="sub">GeoSphere C-LAEF 1 km forecast of precipitation and snowfall limit, laid on 55 m terrain and shifted to match the station-corrected snowline at Hollenstein.</p>
+  <p class="sub">Where precipitation falls as rain or snow, on 55 m terrain: the pattern from GeoSphere C-LAEF 1 km, the vertical snow/rain structure from the station-corrected multi-model forecast for Hollenstein, and the next 3 hours from the INCA nowcast.</p>
   <div class="status" id="status">Loading terrain, forecast grid and stations…</div>
 </div></header>
 
@@ -50,8 +50,8 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     <input id="slider" type="range" min="0" max="0" value="0" aria-label="Forecast hour">
   </div>
   <div class="ctl">
-    <label>Show <select id="mode"><option value="h">Precipitation type this hour</option><option value="24">Fresh snow, next 24 h</option><option value="48">Fresh snow, next 48 h</option></select></label>
-    <label><input type="checkbox" id="adj" checked style="min-height:auto"> Shift to station-corrected snowline</label>
+    <label>Show <select id="mode"><option value="nc">Next 3 hours (INCA nowcast)</option><option value="h" selected>Precipitation type, by hour</option><option value="24">Fresh snow, next 24 h</option><option value="48">Fresh snow, next 48 h</option></select></label>
+    <label><input type="checkbox" id="adj" checked style="min-height:auto"> Use station-corrected snowline (off: C-LAEF snowfall limit)</label>
     <span class="sub" id="shift"></span>
   </div>
   <div class="mapbox" id="mapbox"><canvas id="map" width="800" height="600"></canvas><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg></div>
@@ -65,173 +65,152 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 .tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:6px 9px;font-size:13px;box-shadow:0 4px 18px #0002;display:none;z-index:4;white-space:nowrap}</style>
 <section class="band" style="background:var(--panel)"><div class="wrap">
   <h2>Vertical cross-sections</h2>
-  <p class="sub">Wet-bulb temperature in the air above the terrain for the selected hour. The thick line is the snowline (wet-bulb = threshold); below it, falling snow melts into rain. Bars on top show precipitation along the line. Model profiles are corrected with the valley stations like on the forecast page.</p>
+  <p class="sub">Temperature in the air above the terrain for the selected hour. The thick line is the snowline (snow and rain equally likely); the red line is 0 °C. Bars on top show precipitation along the line. Profiles are corrected with the valley stations and include the melting cooling, as on the forecast page.</p>
   <div class="ctl"><label>Model <select id="secModel"><option value="geosphere_seamless">GeoSphere C-LAEF</option><option value="icon_d2">DWD ICON-D2</option></select></label>
-  <span class="legend" style="margin:0">colder<span class="dv"></span>warmer than the threshold (±6 K)</span></div>
+  <span class="legend" style="margin:0">−8 °C<span class="dv"></span>+8 °C</span></div>
   <h3 id="tA" style="margin:18px 0 0;font-size:17px">A</h3><div class="sec" id="secA"><canvas></canvas><svg></svg><div class="tip"></div></div>
   <h3 id="tB" style="margin:22px 0 0;font-size:17px">B</h3><div class="sec" id="secB"><canvas></canvas><svg></svg><div class="tip"></div></div>
 </div></section>
 
 <section class="band"><div class="wrap">
   <h2>How the map is made</h2>
-  <p class="sub">Precipitation and the snowfall limit come from GeoSphere Austria's C-LAEF 1 km model (Data Hub, CC BY 4.0), interpolated onto Copernicus GLO-30 terrain resampled to about 55 m (a surface model, so forests add some metres). At each terrain point, precipitation counts as snow above the snowline and rain below it, mixed within ±100 m. With the shift switched on, the whole C-LAEF snowline field is moved up or down so that at Hollenstein it matches the multi-model, station-corrected snowline from the forecast page. That keeps C-LAEF's spatial pattern but uses the better local level. Cross-sections use the pressure-level profiles of C-LAEF or ICON-D2 via Open-Meteo. Experimental, not an official forecast.</p>
+  <p class="sub">Precipitation and the snowfall limit come from GeoSphere Austria's C-LAEF 1 km model (Data Hub, CC BY 4.0), interpolated onto Copernicus GLO-30 terrain resampled to about 55 m (a surface model, so forests add some metres). The chance of snow at each terrain point uses the station-corrected, multi-model snow profile above Hollenstein (Jennings et al. 2018 relation, with melting cooling), moved up or down by how much C-LAEF's snowfall limit at that point differs from Hollenstein. So C-LAEF provides the spatial pattern and the corrected forecast the level. The next-3-hours mode uses GeoSphere's INCA nowcast precipitation. Cross-sections use C-LAEF or ICON-D2 pressure-level profiles via Open-Meteo. Experimental, not an official forecast.</p>
 </div></section>
 
+<script src="core.js"></script>
 <script>
 {
-const LAT=47.803,LON=14.772,ELEV=460,HR=3600,THR=1.0,BAND=100;
-const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const Y=window.YB,D=Y.D,S=Y.S,LAT=Y.LAT,LON=Y.LON,ELEV=Y.ELEV,HR=3600,$=id=>document.getElementById(id),esc=Y.esc;
 const fmtT=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vienna',weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const status=(m,e)=>{$('status').textContent=m;$('status').className='status'+(e?' err':'')};
-const S0=(()=>{try{return JSON.parse(localStorage.getItem('ybbs.settings'))||{}}catch(e){return {}}})();
-const thr=S0.thr??THR,band=S0.band??BAND,useCorr=S0.corr??1;
-async function getJSON(u,n=3){try{const r=await fetch(u);if(!r.ok)throw new Error(r.status+' '+u.split('?')[0]);return await r.json()}catch(e){if(n>1){await new Promise(r=>setTimeout(r,1500));return getJSON(u,n-1)}throw e}}
-
-/* physics (same as forecast page) */
-const esat=T=>6.112*Math.exp(17.67*T/(T+243.5)),pOfZ=z=>1013.25*Math.pow(1-2.25577e-5*z,5.25588);
-function wetbulb(T,RH,p){if(T==null||RH==null)return null;const e=Math.min(RH,100)/100*esat(T);let lo=T-40,hi=T;for(let i=0;i<36;i++){const m=(lo+hi)/2;if(esat(m)-0.00066*(1+0.00115*m)*p*(T-m)-e>0)hi=m;else lo=m}return (lo+hi)/2}
-function crossing(pts,t){if(!pts||pts.length<2)return null;const n=pts.length;if(pts[n-1].tw>=t)return {z:pts[n-1].z,above:true};
- for(let k=n-2;k>=0;k--)if(pts[k].tw>=t){const a=pts[k],b=pts[k+1];return {z:a.z+(t-a.tw)*(b.z-a.z)/(b.tw-a.tw)}}
- const a=pts[0],b=pts[1],l=(b.tw-a.tw)/(b.z-a.z||1);return {z:Math.max(150,Math.min(l<-1e-4?a.z+(t-a.tw)/l:a.z-300,a.z)),below:true}}
-function interpTw(p,z){if(z<=p[0].z)return p[0].tw;for(let i=1;i<p.length;i++)if(z<=p[i].z){const a=p[i-1],b=p[i];return a.tw+(b.tw-a.tw)*(z-a.z)/(b.z-a.z)}return p[p.length-1].tw}
-const median=a=>{const s=a.filter(v=>v!=null&&isFinite(v)).sort((x,y)=>x-y);if(!s.length)return null;const m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
-const LEVELS=[1000,975,950,925,900,850,800,700];
-function profileFrom(get,i,z0){const pts=[];const T2=get('temperature_2m')?.[i],R2=get('relative_humidity_2m')?.[i];
- if(T2!=null&&R2!=null)pts.push({z:z0,T:T2,tw:wetbulb(T2,R2,pOfZ(z0))});
- for(const L of LEVELS){const z=get('geopotential_height_'+L+'hPa')?.[i],T=get('temperature_'+L+'hPa')?.[i],R=get('relative_humidity_'+L+'hPa')?.[i];if(z!=null&&T!=null&&R!=null&&z>z0+40)pts.push({z,T,tw:wetbulb(T,R,L)})}
- pts.sort((a,b)=>a.z-b.z);return pts.length>=2?pts:null}
-const corrProf=(P,m,lead)=>{const w=useCorr&&m.n?Math.pow(.5,Math.max(0,lead)/12):0;return P.map(p=>{const f=Math.max(0,Math.min(1,(p.z-600)/800));return {...p,tw:p.tw-w*((1-f)*m.bl+f*m.bh)}})};
-const snowFrac=(h,sl)=>Math.max(0,Math.min(1,(h-(sl-band))/(2*band||1)));
-const PLV=[];for(const L of LEVELS)PLV.push('temperature_'+L+'hPa','relative_humidity_'+L+'hPa','geopotential_height_'+L+'hPa');
-
-/* stations + Hollenstein multi-model consensus (as forecast page) */
-const MODELS=[['geosphere_seamless',60],['icon_d2',48],['icon_eu',120],['ecmwf_ifs025',240],['ecmwf_aifs025_single',240]];
-const CORR=['HOYB2','KOHO2','HOSO2','HOGE1','LUNZ1','WAID1'];
-async function loadSmet(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status);const txt=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
- let f=[],nod=-999,d=false;const rows=[];for(const ln of txt.split('\n')){const l=ln.trim();if(!l)continue;if(l==='[DATA]'){d=true;continue}
- if(!d){const m=l.match(/^(\w+)\s*=\s*(.*)$/);if(m){if(m[1]==='fields')f=m[2].trim().split(/\s+/);if(m[1]==='nodata')nod=+m[2]}continue}
- const p=l.split(/\s+/);const o={t:Date.parse(p[0])/1000};f.forEach((k,i)=>{if(i){const v=+p[i];o[k]=(v===nod||isNaN(v))?null:v}});rows.push(o)}return rows}
 const G={};
-async function loadStations(){const gj=await getJSON('https://lawinen.at/smet/noe/stations_noe.geojson');
- G.st=gj.features.map(f=>({id:f.properties.shortName,name:f.properties.name,lon:f.geometry.coordinates[0],lat:f.geometry.coordinates[1],z:f.geometry.coordinates[2],p:f.properties,url:(f.properties.dataURLs||[])[0]}));
- const sel=G.st.filter(s=>CORR.includes(s.id));const ser=await Promise.all(sel.map(s=>loadSmet(s.url).then(r=>[s,r]).catch(()=>[s,[]])));
- const H={};for(const [s,rows] of ser)for(const r of rows){if(r.t%HR||r.TA==null||r.RH==null)continue;(H[r.t]??={})[s.id]={z:s.z,tw:wetbulb(r.TA-273.15,r.RH*100,pOfZ(s.z))}}G.obs=H}
-async function loadCons(){const v=['temperature_2m','relative_humidity_2m','precipitation',...PLV];
- const h=(await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&elevation=${ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&models=${MODELS.map(m=>m[0]).join(',')}&hourly=${v.join(',')}`)).hourly;G.det=h}
-function computeCons(){const h=G.det,T=h.time,now=Date.now()/1000;G.bias={};const cons={};
- const res=MODELS.map(([id,max])=>{const get=n=>h[n+'_'+id];const prof=T.map((t,i)=>(t-now)/3600>max?null:profileFrom(get,i,ELEV));
-  const lo=[],hi=[];T.forEach((t,i)=>{if(t>now||t<now-6*HR||!prof[i])return;const ob=G.obs?.[t];if(!ob)return;for(const k in ob){const o=ob[k];(o.z<800?lo:hi).push(interpTw(prof[i],o.z)-o.tw)}});
-  const av=a=>a.length?a.reduce((x,y)=>x+y)/a.length:null;const bl=av(lo),bh=av(hi);const m={id,prof,n:lo.length+hi.length,bl:Math.max(-4,Math.min(4,bl??bh??0)),bh:Math.max(-4,Math.min(4,bh??bl??0))};G.bias[id]=m;return m});
- T.forEach((t,i)=>{cons[t]=median(res.map(m=>m.prof[i]?crossing(corrProf(m.prof[i],m,(t-now)/3600),thr)?.z:null))});G.cons=cons}
 
 /* terrain */
 const TER={};
-async function loadTerrain(){const meta=await getJSON('data/terrain.json');Object.assign(TER,meta);
+async function loadTerrain(){const meta=await Y.getJSON('data/terrain.json');Object.assign(TER,meta);
  const img=new Image();img.src='data/terrain.png';await img.decode();const c=document.createElement('canvas');c.width=meta.cols;c.height=meta.rows;const x=c.getContext('2d');x.drawImage(img,0,0);
- const d=x.getImageData(0,0,meta.cols,meta.rows).data;const H=new Float32Array(meta.rows*meta.cols);for(let i=0;i<H.length;i++)H[i]=(d[4*i]*256+d[4*i+1])/4;TER.H=H;
- const R=meta.rows,C=meta.cols,dy=(meta.lat1-meta.lat0)/R*111200,dx=(meta.lon1-meta.lon0)/C*111200*Math.cos(47.83*Math.PI/180);
- const sh=new Float32Array(R*C);const az=315*Math.PI/180,al=40*Math.PI/180;
+ const d=x.getImageData(0,0,meta.cols,meta.rows).data,H=new Float32Array(meta.rows*meta.cols);for(let i=0;i<H.length;i++)H[i]=(d[4*i]*256+d[4*i+1])/4;TER.H=H;
+ const R=meta.rows,C=meta.cols,dy=(meta.lat1-meta.lat0)/R*111200,dx=(meta.lon1-meta.lon0)/C*111200*Math.cos(47.83*Math.PI/180),sh=new Float32Array(R*C),az=315*Math.PI/180,al=40*Math.PI/180;
  for(let r=0;r<R;r++)for(let c=0;c<C;c++){const g=(rr,cc)=>H[Math.min(R-1,Math.max(0,rr))*C+Math.min(C-1,Math.max(0,cc))];
-  const zx=(g(r,c+1)-g(r,c-1))/(2*dx),zy=(g(r-1,c)-g(r+1,c))/(2*dy);const sl=Math.atan(1.6*Math.hypot(zx,zy)),asp=Math.atan2(zy,-zx);
+  const zx=(g(r,c+1)-g(r,c-1))/(2*dx),zy=(g(r-1,c)-g(r+1,c))/(2*dy),sl=Math.atan(1.6*Math.hypot(zx,zy)),asp=Math.atan2(zy,-zx);
   sh[r*C+c]=Math.max(0,Math.sin(al)*Math.cos(sl)+Math.cos(al)*Math.sin(sl)*Math.cos(az-Math.PI/2+asp))}TER.sh=sh}
 const tH=(lat,lon)=>{const r=Math.round((TER.lat1-lat)/(TER.lat1-TER.lat0)*TER.rows-.5),c=Math.round((lon-TER.lon0)/(TER.lon1-TER.lon0)*TER.cols-.5);return TER.H[Math.min(TER.rows-1,Math.max(0,r))*TER.cols+Math.min(TER.cols-1,Math.max(0,c))]};
 
 /* C-LAEF grid */
 const GR={};
-async function loadGrid(){const j=await getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km?parameters=snowlmt,tp&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`);
+async function loadGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km?parameters=snowlmt,tp&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`);
  const lats=[...new Set(j.features.map(f=>+f.geometry.coordinates[1].toFixed(5)))].sort((a,b)=>a-b),lons=[...new Set(j.features.map(f=>+f.geometry.coordinates[0].toFixed(5)))].sort((a,b)=>a-b);
- const nt=j.timestamps.length,NY=lats.length,NX=lons.length;const sl=Array.from({length:nt},()=>new Float32Array(NY*NX)),tp=Array.from({length:nt},()=>new Float32Array(NY*NX));
- for(const f of j.features){const iy=lats.indexOf(+f.geometry.coordinates[1].toFixed(5)),ix=lons.indexOf(+f.geometry.coordinates[0].toFixed(5));const P=f.properties.parameters;
-  for(let t=0;t<nt;t++){sl[t][iy*NX+ix]=P.snowlmt.data[t]??NaN;tp[t][iy*NX+ix]=P.tp.data[t]??0}}
+ const nt=j.timestamps.length,NY=lats.length,NX=lons.length,sl=Array.from({length:nt},()=>new Float32Array(NY*NX)),tp=Array.from({length:nt},()=>new Float32Array(NY*NX));
+ for(const f of j.features){const iy=lats.indexOf(+f.geometry.coordinates[1].toFixed(5)),ix=lons.indexOf(+f.geometry.coordinates[0].toFixed(5)),P=f.properties.parameters;for(let t=0;t<nt;t++){sl[t][iy*NX+ix]=P.snowlmt.data[t]??NaN;tp[t][iy*NX+ix]=P.tp.data[t]??0}}
  Object.assign(GR,{lats,lons,NY,NX,sl,tp,times:j.timestamps.map(s=>Date.parse(s)/1000),ref:j.reference_time});
- const R=TER.rows,C=TER.cols;GR.i0=new Int32Array(R*C);GR.fx=new Float32Array(R*C);GR.fy=new Float32Array(R*C);
- const la0=lats[0],dla=(lats[NY-1]-la0)/(NY-1),lo0=lons[0],dlo=(lons[NX-1]-lo0)/(NX-1);
- for(let r=0;r<R;r++){const lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R;const y=(lat-la0)/dla,iy=Math.min(NY-2,Math.max(0,Math.floor(y)));
-  for(let c=0;c<C;c++){const lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/C;const x=(lon-lo0)/dlo,ix=Math.min(NX-2,Math.max(0,Math.floor(x)));const k=r*C+c;GR.i0[k]=iy*NX+ix;GR.fx[k]=x-ix;GR.fy[k]=y-iy}}}
+ const R=TER.rows,C=TER.cols;GR.i0=new Int32Array(R*C);GR.fx=new Float32Array(R*C);GR.fy=new Float32Array(R*C);const la0=lats[0],dla=(lats[NY-1]-la0)/(NY-1),lo0=lons[0],dlo=(lons[NX-1]-lo0)/(NX-1);
+ for(let r=0;r<R;r++){const lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R,y=(lat-la0)/dla,iy=Math.min(NY-2,Math.max(0,Math.floor(y)));
+  for(let c=0;c<C;c++){const lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/C,x=(lon-lo0)/dlo,ix=Math.min(NX-2,Math.max(0,Math.floor(x))),k=r*C+c;GR.i0[k]=iy*NX+ix;GR.fx[k]=x-ix;GR.fy[k]=y-iy}}}
 const bil=(A,k)=>{const i=GR.i0[k],fx=GR.fx[k],fy=GR.fy[k],N=GR.NX;return (A[i]*(1-fx)+A[i+1]*fx)*(1-fy)+(A[i+N]*(1-fx)+A[i+N+1]*fx)*fy};
-function gridAt(A,lat,lon){const y=(lat-GR.lats[0])/((GR.lats[GR.NY-1]-GR.lats[0])/(GR.NY-1)),x=(lon-GR.lons[0])/((GR.lons[GR.NX-1]-GR.lons[0])/(GR.NX-1));const iy=Math.min(GR.NY-2,Math.max(0,Math.floor(y))),ix=Math.min(GR.NX-2,Math.max(0,Math.floor(x))),fy=y-iy,fx=x-ix,N=GR.NX,i=iy*N+ix;return (A[i]*(1-fx)+A[i+1]*fx)*(1-fy)+(A[i+N]*(1-fx)+A[i+N+1]*fx)*fy}
-function shiftAt(ti){if(!$('adj').checked||!G.cons)return 0;const t=GR.times[ti];const c=G.cons[t];if(c==null)return 0;const g=gridAt(GR.sl[ti],LAT,LON);
- if(c<=ELEV+20&&g<=ELEV+20)return 0;if(c<=ELEV+20)return Math.max(-500,ELEV-g);return Math.max(-500,Math.min(500,c-g))}
+function gridAt(A,lat,lon){const y=(lat-GR.lats[0])/((GR.lats[GR.NY-1]-GR.lats[0])/(GR.NY-1)),x=(lon-GR.lons[0])/((GR.lons[GR.NX-1]-GR.lons[0])/(GR.NX-1)),iy=Math.min(GR.NY-2,Math.max(0,Math.floor(y))),ix=Math.min(GR.NX-2,Math.max(0,Math.floor(x))),fy=y-iy,fx=x-ix,N=GR.NX,i=iy*N+ix;return (A[i]*(1-fx)+A[i+1]*fx)*(1-fy)+(A[i+N]*(1-fx)+A[i+N+1]*fx)*fy}
+
+/* INCA nowcast grid (Lambert grid delivered as points: nearest point per pixel) */
+const NC={};
+async function loadNcGrid(){const j=await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/grid/forecast/nowcast-v1-15min-1km?parameters=rr&bbox=${TER.lat0-.02},${TER.lon0-.02},${TER.lat1+.02},${TER.lon1+.02}&output_format=geojson`);
+ const F=j.features,n=F.length,nt=j.timestamps.length,la=F.map(f=>f.geometry.coordinates[1]),lo=F.map(f=>f.geometry.coordinates[0]);
+ NC.times=j.timestamps.map(s=>Date.parse(s)/1000);NC.ref=j.reference_time;NC.rr=Array.from({length:nt},(_,t)=>{const a=new Float32Array(n);for(let q=0;q<n;q++){const d=F[q].properties.parameters.rr.data,c=d[t]??0,p=t?(d[t-1]??0):0;a[q]=Math.max(0,c-p)}return a});
+ const B={},key=(a,b)=>Math.floor(a/0.009)+'_'+Math.floor(b/0.0135);for(let q=0;q<n;q++)(B[key(la[q],lo[q])]??=[]).push(q);
+ const R=TER.rows,C=TER.cols;NC.near=new Int32Array(R*C);
+ for(let r=0;r<R;r++){const lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R;for(let c=0;c<C;c++){const lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/C;let best=-1,bd=1e9;const by=Math.floor(lat/0.009),bx=Math.floor(lon/0.0135);
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)for(const q of (B[(by+dy)+'_'+(bx+dx)]||[])){const d=(la[q]-lat)**2+((lo[q]-lon)*.67)**2;if(d<bd){bd=d;best=q}}NC.near[r*C+c]=best}}}
+
+/* snow chance at a pixel: corrected Hollenstein profile, moved by C-LAEF's local snowfall-limit difference */
+const cIdx=t=>{const T=Y.C?.times;if(!T)return -1;let b=-1,bd=1e9;T.forEach((tt,i)=>{const d=Math.abs(tt-t);if(d<bd){bd=d;b=i}});return bd<=HR?b:-1};
+const gIdx=t=>{let b=0,bd=1e9;GR.times.forEach((tt,i)=>{const d=Math.abs(tt-t);if(d<bd){bd=d;b=i}});return b};
+function fracFn(t){const gi=gIdx(t),SL=GR.sl[gi],ci=cIdx(t),P=ci>=0?Y.C.Pm[ci]:null;
+ if($('adj').checked&&P){const slH=gridAt(SL,LAT,LON);return (h,k)=>Y.atZ(P,h-(bil(SL,k)-slH))}
+ return (h,k)=>Math.max(0,Math.min(1,(h-(bil(SL,k)-150))/300))}
+function slFn(t){const gi=gIdx(t),SL=GR.sl[gi],ci=cIdx(t);if($('adj').checked&&ci>=0&&Y.C.cons[ci]!=null){const off=Y.C.cons[ci]-gridAt(SL,LAT,LON);return k=>bil(SL,k)+off}return k=>bil(SL,k)}
 
 /* map rendering */
 const CTX=$('map').getContext('2d');let IMG=null;
-const hex=h=>{h=h.replace('#','');return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]};
-const COL={R:hex('#1b64be'),M:hex('#6a4ce2'),S:hex('#00a3c4')};const RAMP=['#cce3fd','#84b9f3','#338ced','#1b64be','#0e3d7e'].map(hex);
+const hex=h=>{h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))};
+const COL={R:hex('#1b64be'),M:hex('#6a4ce2'),S:hex('#00a3c4')},RAMP=['#cce3fd','#84b9f3','#338ced','#1b64be','#0e3d7e'].map(hex);
 const ramp=f=>{f=Math.max(0,Math.min(1,f))*(RAMP.length-1);const i=Math.min(RAMP.length-2,Math.floor(f)),w=f-i;return RAMP[i].map((v,k)=>v+(RAMP[i+1][k]-v)*w)};
-function drawMap(){if(!GR.times||!TER.H)return;const R=TER.rows,C=TER.cols,ti=+$('slider').value,mode=$('mode').value;IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
- const sft=shiftAt(ti);$('shift').textContent=$('adj').checked?`Shift at this hour: ${sft>=0?'+':''}${Math.round(sft)} m`:'';
- let acc=null,mx=1;if(mode!=='h'){const n=+mode;acc=new Float32Array(R*C);for(let t=ti;t<Math.min(GR.times.length,ti+n);t++){const s2=shiftAt(t),SL=GR.sl[t],TP=GR.tp[t];for(let k=0;k<R*C;k++){const p=bil(TP,k);if(p>0.02)acc[k]+=p*snowFrac(H[k],bil(SL,k)+s2)}}
-  for(let k=0;k<R*C;k++)if(acc[k]>mx)mx=acc[k];mx=Math.max(5,Math.ceil(mx/5)*5);$('smax').textContent=mx}
- const SL=GR.sl[ti],TP=GR.tp[ti];const slv=new Float32Array(R*C);
- for(let k=0;k<R*C;k++){const g=60+150*sh[k]+ (H[k]-300)/1600*40;let r=g,gg=g,b=g+4;
-  if(mode==='h'){const sl=bil(SL,k)+sft;slv[k]=sl;const p=bil(TP,k);if(p>=0.1){const f=snowFrac(H[k],sl),c=f>=.85?COL.S:f<=.15?COL.R:COL.M,a=Math.min(.8,.3+p/2.5);r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}}
-  else{const v=acc[k];if(v>=0.5){const c=ramp(v/mx),a=Math.min(.85,.35+v/mx*.6);r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}}
+const ratio=T=>1+Math.min(0.4,Math.max(0,-(T??0))*0.07);
+function times(){return $('mode').value==='nc'?(NC.times||[]):(GR.times||[])}
+function setSlider(){const m=$('mode').value,T=times(),now=Date.now()/1000,s=$('slider');s.max=Math.max(0,T.length-1);s.value=m==='nc'?0:Math.max(0,T.findIndex(t=>t>=now-1800))}
+function drawMap(){if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols,N=R*C,mode=$('mode').value,T=times();if(!T.length){status('Nowcast not available',true);return}
+ const ti=Math.min(+$('slider').value,T.length-1),t=T[ti];IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
+ $('legH').hidden=mode==='24'||mode==='48';$('legS').hidden=!($('legH').hidden);
+ let acc=null,mx=1;if(mode==='24'||mode==='48'){acc=new Float32Array(N);const g0=gIdx(t);for(let gi=g0;gi<Math.min(GR.times.length,g0+ +mode);gi++){const f=fracFn(GR.times[gi]),TP=GR.tp[gi],ci=cIdx(GR.times[gi]),Tv=ci>=0?Y.C.Tm[ci]:null;
+   for(let k=0;k<N;k++){const p=bil(TP,k);if(p>0.02){const fr=f(H[k],k);if(fr>0.01)acc[k]+=p*fr*ratio(Tv?Y.atZ(Tv,H[k]):0)}}}
+  for(let k=0;k<N;k++)if(acc[k]>mx)mx=acc[k];mx=Math.max(5,Math.ceil(mx/5)*5);$('smax').textContent=mx}
+ const fr=fracFn(t),sl=slFn(t),gi=gIdx(t),TP=GR.tp[gi],ncA=mode==='nc'?NC.rr[ti]:null;const slv=new Float32Array(N);
+ for(let k=0;k<N;k++){const g=60+150*sh[k]+(H[k]-300)/1600*40;let r=g,gg=g,b=g+4;
+  if(acc){const v=acc[k];if(v>=0.5){const c=ramp(v/mx),a=Math.min(.85,.35+v/mx*.6);r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}}
+  else{slv[k]=sl(k);const p=ncA?ncA[NC.near[k]]*4:bil(TP,k);if(p>=0.1){const f=fr(H[k],k),c=f>=.8?COL.S:f<=.2?COL.R:COL.M,a=Math.min(.8,.3+p/2.5);r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}}
   d[4*k]=r;d[4*k+1]=gg;d[4*k+2]=b;d[4*k+3]=255}
- if(mode==='h')for(let r=0;r<R-1;r++)for(let c=0;c<C-1;c++){const k=r*C+c,s=H[k]>slv[k];if(s!==(H[k+1]>slv[k+1])||s!==(H[k+C]>slv[k+C])){d[4*k]=20;d[4*k+1]=28;d[4*k+2]=36}}
- CTX.putImageData(IMG,0,0);G.acc=acc;G.slv=slv;$('tlabel').textContent=fmtT.format(new Date(GR.times[ti]*1000));drawSections()}
+ if(!acc)for(let rr=0;rr<R-1;rr++)for(let c=0;c<C-1;c++){const k=rr*C+c,s=H[k]>slv[k];if(s!==(H[k+1]>slv[k+1])||s!==(H[k+C]>slv[k+C])){d[4*k]=20;d[4*k+1]=28;d[4*k+2]=36}}
+ CTX.putImageData(IMG,0,0);G.acc=acc;G.fr=fr;G.sl=sl;G.ncA=ncA;G.TP=TP;
+ $('tlabel').textContent=fmtT.format(new Date(t*1000))+(mode==='nc'?' (nowcast)':'');const ci=cIdx(t);
+ $('shift').textContent=ci>=0&&Y.C.cons[ci]!=null?`Snowline at Hollenstein ${Y.C.cons[ci]<=ELEV+20?'down to the valley':Math.round(Y.C.cons[ci]/10)*10+' m'}`:'';
+ drawSections()}
 const px=(lat,lon)=>[(lon-TER.lon0)/(TER.lon1-TER.lon0)*800,(TER.lat1-lat)/(TER.lat1-TER.lat0)*600];
 function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs=v=>(v*k).toFixed(1);const towns=[['Waidhofen',47.960,14.773],['Ybbsitz',47.948,14.890],['Opponitz',47.882,14.817],['Hollenstein',47.803,14.772],['Göstling',47.806,14.935],['Lunz',47.861,15.030],['Hochkar',47.717,14.913]];
- let s='';for(const key of ['A','B']){const L=G.sec[key];s+=`<polyline points="${L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ')}" fill="none" stroke="#fff" stroke-width="4" opacity=".7"/><polyline points="${L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ')}" fill="none" stroke="#1b242c" stroke-width="1.6" stroke-dasharray="6 4"/>`;
-  const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(...L.pts.at(-1).slice(0,2));s+=`<text x="${x0+4}" y="${y0-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${key}</text><text x="${x1+4}" y="${y1-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${key}′</text>`}
+ let s='';for(const key of ['A','B']){const L=G.sec[key],pl=L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ');s+=`<polyline points="${pl}" fill="none" stroke="#fff" stroke-width="4" opacity=".7"/><polyline points="${pl}" fill="none" stroke="#1b242c" stroke-width="1.6" stroke-dasharray="6 4"/>`;
+  const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(L.pts.at(-1)[0],L.pts.at(-1)[1]);for(const [x,y,l] of [[x0,y0,key],[x1,y1,key+'′']])s+=`<text x="${x+4}" y="${y-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${l}</text>`}
  for(const [n,la,lo] of towns){const [x,y]=px(la,lo);s+=`<circle cx="${x}" cy="${y}" r="${fs(3.5)}" fill="#1b242c" stroke="#fff" stroke-width="1.5"/><text x="${x+6*k}" y="${y+4*k}" font-size="${fs(13)}" font-weight="600" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(n)}</text>`}
- for(const st of (G.st||[])){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon);const T=st.p.TA-273.15;
+ for(const st of (D.st||[])){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
   s+=`<rect x="${x-3}" y="${y-3}" width="6" height="6" fill="#fff" stroke="#1b242c"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6}" y="${y+4}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${T.toFixed(1)}°</text>`}
  $('ov').innerHTML=s}
-$('mapbox').addEventListener('pointermove',e=>{if(!GR.times)return;const b=$('mapbox').getBoundingClientRect();const c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
- const k=r*TER.cols+c,ti=+$('slider').value,z=TER.H[k];const sl=bil(GR.sl[ti],k)+shiftAt(ti),p=bil(GR.tp[ti],k),f=snowFrac(z,sl);
- $('readout').textContent=`${Math.round(z)} m · snowline ${Math.round(sl/10)*10} m · ${p.toFixed(1)} mm/h${p>=0.1?' as '+(f>=.85?'snow':f<=.15?'rain':'rain and snow'):''}`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
+$('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
+ const k=r*TER.cols+c,z=TER.H[k],p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
+ $('readout').textContent=`${Math.round(z)} m · snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
 
 /* cross-sections */
 const SEC={};
 async function loadSecData(){const pick=(L,step)=>{const out=[];let next=0;for(const p of L.pts)if(p[2]>=next){out.push(p);next+=step}if(out.at(-1)!==L.pts.at(-1))out.push(L.pts.at(-1));return out};
- const sA=pick(G.sec.A,1.5),sB=pick(G.sec.B,0.8),all=[...sA,...sB];const v=['temperature_2m','relative_humidity_2m',...PLV];
- const j=await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${all.map(p=>p[0]).join(',')}&longitude=${all.map(p=>p[1]).join(',')}&elevation=${all.map(p=>Math.round(tH(p[0],p[1]))).join(',')}&forecast_days=3&timeformat=unixtime&models=geosphere_seamless,icon_d2&hourly=${v.join(',')}`);
+ const sA=pick(G.sec.A,1.5),sB=pick(G.sec.B,0.8),all=[...sA,...sB],v=['temperature_2m','relative_humidity_2m',...Y.PLV];
+ const j=await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${all.map(p=>p[0]).join(',')}&longitude=${all.map(p=>p[1]).join(',')}&elevation=${all.map(p=>Math.round(tH(p[0],p[1]))).join(',')}&forecast_days=3&timeformat=unixtime&models=geosphere_seamless,icon_d2&hourly=${v.join(',')}`);
  SEC.A={s:sA,d:j.slice(0,sA.length)};SEC.B={s:sB,d:j.slice(sA.length)}}
 const DV=['#0e3d7e','#338ced','#cce3fd','#efefef','#f8c9c9','#ec4647','#9b1c1d'].map(hex);
-const dv=x=>{const f=(Math.max(-6,Math.min(6,x))+6)/12*(DV.length-1);const i=Math.min(DV.length-2,Math.floor(f)),w=f-i;return DV[i].map((v,k)=>v+(DV[i+1][k]-v)*w)};
-function drawSection(key){const box=$('sec'+key),cv=box.querySelector('canvas'),svg=box.querySelector('svg'),L=G.sec[key],D=SEC[key];if(!D||!GR.times)return;
+const dv=x=>{const f=(Math.max(-8,Math.min(8,x))+8)/16*(DV.length-1);const i=Math.min(DV.length-2,Math.floor(f)),w=f-i;return DV[i].map((v,k)=>v+(DV[i+1][k]-v)*w)};
+function drawSection(key){const box=$('sec'+key),cv=box.querySelector('canvas'),svg=box.querySelector('svg'),L=G.sec[key],Dd=SEC[key];if(!Dd||!GR.times||!Y.C)return;
  const W=box.clientWidth,Hh=box.clientHeight,dpr=Math.min(2,devicePixelRatio||1);cv.width=Math.round(W*dpr);cv.height=Math.round(Hh*dpr);
- const padL=44,padR=10,padT=22,padB=26,zmin=300,zmax=key==='A'?2000:1700,len=L.pts.at(-1)[2];const X=d=>padL+d/len*(W-padL-padR),Y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(Hh-padT-padB);
- const model=$('secModel').value,t=GR.times[+$('slider').value],now=Date.now()/1000;const m=G.bias?.[model]||{n:0,bl:0,bh:0};
- const cols=D.d.map((loc,k)=>{const h=loc.hourly,i=h.time.indexOf(t);const z0=tH(D.s[k][0],D.s[k][1]);if(i<0)return null;const P=profileFrom(n=>h[n+'_'+model],i,z0);return P?corrProf(P,m,(t-now)/3600):null});
- const ctx=cv.getContext('2d');const img=ctx.createImageData(cv.width,cv.height),d=img.data;
- const ter=c=>{const dist=(c/dpr-padL)/(W-padL-padR)*len;let j=0;while(j<L.pts.length-2&&L.pts[j+1][2]<dist)j++;return tH(L.pts[j][0],L.pts[j][1])};
- const ok=cols.some(Boolean);
- for(let cx=0;cx<cv.width;cx++){const x=cx/dpr;if(x<padL||x>W-padR)continue;const dist=(x-padL)/(W-padL-padR)*len;let k=0;while(k<D.s.length-2&&D.s[k+1][2]<dist)k++;
-  const a=cols[k],b=cols[k+1],w=Math.max(0,Math.min(1,(dist-D.s[k][2])/((D.s[k+1][2]-D.s[k][2])||1)));const zt=ter(cx);let prev=null;
-  for(let cy=0;cy<cv.height;cy++){const y=cy/dpr;if(y<padT||y>Hh-padB)continue;const z=zmin+(1-(y-padT)/(Hh-padT-padB))*(zmax-zmin);const o=4*(cy*cv.width+cx);
-   if(z<=zt){d[o]=70;d[o+1]=78;d[o+2]=86;d[o+3]=255;continue}if(!ok||(!a&&!b)){d[o+3]=0;continue}
-   const tw=(a&&b)?interpTw(a,z)*(1-w)+interpTw(b,z)*w:interpTw(a||b,z);const c=dv(tw-thr);d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;
-   const s=tw>=thr;if(prev!=null&&s!==prev){for(let q=-Math.round(dpr);q<=Math.round(dpr);q++){const oo=o+4*q*cv.width;if(oo>=0&&oo<d.length){d[oo]=20;d[oo+1]=28;d[oo+2]=36}}}prev=s}}
+ const padL=44,padR=10,padT=22,padB=26,zmin=300,zmax=key==='A'?2000:1700,len=L.pts.at(-1)[2],X=d=>padL+d/len*(W-padL-padR),Y_=z=>padT+(1-(z-zmin)/(zmax-zmin))*(Hh-padT-padB);
+ const model=$('secModel').value,T=times(),t0=T[Math.min(+$('slider').value,T.length-1)],t=Math.round(t0/HR)*HR,now=Date.now()/1000,m=Y.C.res.find(r=>r.id===model),ci=cIdx(t),cool=ci>=0?Y.C.cool[ci]??0:0;
+ const w=S.corr&&m?.b.n?Math.pow(.5,Math.max(0,(t-now)/3600)/12):0;
+ const cols=Dd.d.map((loc,k)=>{const h=loc.hourly,i=h.time.indexOf(t);if(i<0)return null;const P=Y.profileFrom(n=>h[n+'_'+model],i,tH(Dd.s[k][0],Dd.s[k][1]));return P?Y.column(P,m?.b,w,cool):null});
+ const ctx=cv.getContext('2d'),img=ctx.createImageData(cv.width,cv.height),d=img.data,ok=cols.some(Boolean);
+ const ter=cx=>{const dist=(cx/dpr-padL)/(W-padL-padR)*len;let j=0;while(j<L.pts.length-2&&L.pts[j+1][2]<dist)j++;return tH(L.pts[j][0],L.pts[j][1])};
+ for(let cx=0;cx<cv.width;cx++){const x=cx/dpr;if(x<padL||x>W-padR)continue;const dist=(x-padL)/(W-padL-padR)*len;let k=0;while(k<Dd.s.length-2&&Dd.s[k+1][2]<dist)k++;
+  const a=cols[k],b=cols[k+1],wt=Math.max(0,Math.min(1,(dist-Dd.s[k][2])/((Dd.s[k+1][2]-Dd.s[k][2])||1))),zt=ter(cx);let pS=null,pT=null;
+  for(let cy=0;cy<cv.height;cy++){const yy=cy/dpr;if(yy<padT||yy>Hh-padB)continue;const z=zmin+(1-(yy-padT)/(Hh-padT-padB))*(zmax-zmin),o=4*(cy*cv.width+cx);
+   if(z<=zt){d[o]=70;d[o+1]=78;d[o+2]=86;d[o+3]=255;continue}if(!a&&!b){d[o+3]=0;continue}
+   const v=(A,B,f)=>A&&B?Y.atZ(A[f],z)*(1-wt)+Y.atZ(B[f],z)*wt:Y.atZ((A||B)[f],z);const Tz=v(a,b,'T'),Pz=v(a,b,'P'),c=dv(Tz);d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;
+   const sS=Pz>=0.5,sT=Tz>0;const mark=(rgb,th)=>{for(let q=-th;q<=th;q++){const oo=o+4*q*cv.width;if(oo>=0&&oo<d.length){d[oo]=rgb[0];d[oo+1]=rgb[1];d[oo+2]=rgb[2]}}};
+   if(pS!=null&&sS!==pS)mark([20,28,36],Math.round(1.2*dpr));if(pT!=null&&sT!==pT)mark([220,60,61],Math.round(.6*dpr));pS=sS;pT=sT}}
  ctx.putImageData(img,0,0);
- let s='';for(let z=400;z<=zmax;z+=200)s+=`<line x1="${padL}" x2="${W-padR}" y1="${Y(z)}" y2="${Y(z)}" stroke="#ffffff" stroke-opacity=".35"/><text x="${padL-6}" y="${Y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
+ let s='';for(let z=400;z<=zmax;z+=200)s+=`<line x1="${padL}" x2="${W-padR}" y1="${Y_(z)}" y2="${Y_(z)}" stroke="#ffffff" stroke-opacity=".35"/><text x="${padL-6}" y="${Y_(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
  let lastX=-1e9;for(const [n,dd] of L.labels){if(X(dd)-lastX<70)continue;lastX=X(dd);s+=`<line x1="${X(dd)}" x2="${X(dd)}" y1="${padT}" y2="${Hh-padB}" stroke="#1b242c" stroke-opacity=".35" stroke-dasharray="2 3"/><text x="${X(dd)}" y="${Hh-8}" text-anchor="${X(dd)<padL+40?'start':X(dd)>W-padR-40?'end':'middle'}" font-size="12" font-weight="600" fill="var(--ink)">${esc(n)}</text>`}
- const ti=+$('slider').value,sft=shiftAt(ti);const step=Math.max(1,Math.floor(L.pts.length/120));
- for(let j=0;j<L.pts.length;j+=step){const p=L.pts[j],pr=gridAt(GR.tp[ti],p[0],p[1]);if(pr<0.1)continue;const f=snowFrac(tH(p[0],p[1]),gridAt(GR.sl[ti],p[0],p[1])+sft);const c=f>=.85?'--snow':f<=.15?'--rain':'--mix';
-  const x0=X(p[2]),x1=X(L.pts[Math.min(L.pts.length-1,j+step)][2]);s+=`<rect x="${x0}" y="${padT-4-Math.min(14,pr*6)}" width="${Math.max(1,x1-x0)}" height="${Math.min(14,pr*6)}" fill="var(${c})"/>`}
+ if(G.fr){const step=Math.max(1,Math.floor(L.pts.length/120));for(let j=0;j<L.pts.length;j+=step){const p=L.pts[j],pr=G.ncA?0:gridAt(G.TP,p[0],p[1]);if(pr<0.1)continue;
+  const r=Math.round((TER.lat1-p[0])/(TER.lat1-TER.lat0)*TER.rows-.5),c=Math.round((p[1]-TER.lon0)/(TER.lon1-TER.lon0)*TER.cols-.5),f=G.fr(tH(p[0],p[1]),r*TER.cols+c),cc=f>=.8?'--snow':f<=.2?'--rain':'--mix';
+  const x0=X(p[2]),x1=X(L.pts[Math.min(L.pts.length-1,j+step)][2]);s+=`<rect x="${x0}" y="${padT-4-Math.min(14,pr*6)}" width="${Math.max(1,x1-x0)}" height="${Math.min(14,pr*6)}" fill="var(${cc})"/>`}}
  if(!ok)s+=`<text x="${(padL+W-padR)/2}" y="${Hh/2}" text-anchor="middle" font-size="14" fill="var(--ink2)">${esc($('secModel').selectedOptions[0].text)} has no data for this hour</text>`;
  svg.setAttribute('viewBox',`0 0 ${W} ${Hh}`);svg.innerHTML=s;
- box.onpointermove=e=>{const r=box.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;const tip=box.querySelector('.tip');if(x<padL||x>W-padR||y<padT||y>Hh-padB){tip.style.display='none';return}
-  const dist=(x-padL)/(W-padL-padR)*len,z=zmin+(1-(y-padT)/(Hh-padT-padB))*(zmax-zmin);let k=0;while(k<D.s.length-2&&D.s[k+1][2]<dist)k++;const a=cols[k]||cols[k+1];
-  tip.textContent=`${dist.toFixed(1)} km · ${Math.round(z)} m`+(a?` · wet-bulb ${interpTw(a,z).toFixed(1)} °C`:'');tip.style.display='block';tip.style.left=Math.min(x+12,W-tip.offsetWidth-4)+'px';tip.style.top=Math.max(0,y-34)+'px'};
+ box.onpointermove=e=>{const r=box.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,tip=box.querySelector('.tip');if(x<padL||x>W-padR||y<padT||y>Hh-padB){tip.style.display='none';return}
+  const dist=(x-padL)/(W-padL-padR)*len,z=zmin+(1-(y-padT)/(Hh-padT-padB))*(zmax-zmin);let k=0;while(k<Dd.s.length-2&&Dd.s[k+1][2]<dist)k++;const a=cols[k]||cols[k+1];
+  tip.textContent=`${dist.toFixed(1)} km · ${Math.round(z)} m`+(a?` · ${Y.atZ(a.T,z).toFixed(1)} °C · snow ${Math.round(Y.atZ(a.P,z)*100)} %`:'');tip.style.display='block';tip.style.left=Math.min(x+12,W-tip.offsetWidth-4)+'px';tip.style.top=Math.max(0,y-34)+'px'};
  box.onpointerleave=()=>box.querySelector('.tip').style.display='none'}
-function drawSections(){if(!G.sec||!GR.times)return;drawSection('A');drawSection('B')}
+function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawSection('B')}
 
 async function init(){try{
- const [sec]=await Promise.all([getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
- status('Loading C-LAEF forecast grid and stations…');
- const r=await Promise.allSettled([loadGrid(),loadStations(),loadCons()]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);
- try{computeCons()}catch(e){console.error(e)}
- const now=Date.now()/1000;$('slider').max=GR.times.length-1;$('slider').value=Math.max(0,GR.times.findIndex(t=>t>=now-1800));
- drawOverlay();drawMap();
- const bad=['','stations','station correction'].filter((n,i)=>i&&r[i].status==='rejected');
- status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))} · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);
+ const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
+ status('Loading forecast grid, nowcast and stations…');
+ const r=await Promise.allSettled([loadGrid(),Y.loadStations(),Y.loadDet(),loadNcGrid()]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ Y.compute();setSlider();drawOverlay();drawMap();
+ const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
+ status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);
  loadSecData().then(drawSections).catch(e=>{console.error(e);status($('status').textContent+' · cross-sections could not load',true)});
 }catch(e){console.error(e);status('Could not load: '+e.message,true)}}
 let raf=0;const redraw=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(drawMap)};
-$('slider').addEventListener('input',redraw);$('mode').addEventListener('change',()=>{$('legH').hidden=$('mode').value!=='h';$('legS').hidden=$('mode').value==='h';redraw()});
-$('adj').addEventListener('change',redraw);$('secModel').addEventListener('change',drawSections);
+$('slider').addEventListener('input',redraw);$('mode').addEventListener('change',()=>{setSlider();redraw()});$('adj').addEventListener('change',redraw);$('secModel').addEventListener('change',drawSections);
 let timer=null;$('play').addEventListener('click',()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶';return}$('play').textContent='❚❚';timer=setInterval(()=>{const s=$('slider');s.value=(+s.value+1)%(+s.max+1);drawMap()},700)});
 const ro=new ResizeObserver(()=>{drawSections();if(G.sec&&TER.H)drawOverlay()});ro.observe($('secA'));
 init();

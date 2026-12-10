@@ -1,0 +1,136 @@
+/* Shared data loading and physics for index.html and map.html.
+   Precipitation phase: Jennings et al. (2018), p(snow) = 1/(1+exp(-10.04 + 1.41*T + 0.09*RH)).
+   Melting cooling: heavy precipitation melting in the valley air cools it towards 0 °C; ventilation by wind
+   removes the cold air again. Station correction: model temperature bias vs. valley stations, last 6 h. */
+(() => {
+const Y = window.YB = {};
+Y.LAT = 47.803; Y.LON = 14.772; Y.ELEV = 460; const HR = 3600;
+Y.MODELS = [
+  {id:'geosphere_seamless', name:'C-LAEF', c:'--m1', maxLead:60},
+  {id:'icon_d2', name:'ICON-D2', c:'--m2', maxLead:48},
+  {id:'icon_eu', name:'ICON-EU', c:'--m3', maxLead:120},
+  {id:'ecmwf_ifs025', name:'ECMWF IFS', c:'--m4', maxLead:240},
+  {id:'ecmwf_aifs025_single', name:'ECMWF AIFS', c:'--m5', maxLead:240}];
+Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
+Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'WAID1'];
+Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2'];
+Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
+
+/* settings shared by both pages */
+const KEY = 'ybbs.settings2';
+Y.S = Object.assign({cool: 0.5, corr: 1, villageSnow: 0}, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (e) { return {} } })());
+Y.saveS = () => { try { localStorage.setItem(KEY, JSON.stringify(Y.S)) } catch (e) {} };
+Y.store = { get(k, d) { try { const v = localStorage.getItem('ybbs.' + k); return v ? JSON.parse(v) : d } catch (e) { return d } }, set(k, v) { try { localStorage.setItem('ybbs.' + k, JSON.stringify(v)) } catch (e) {} } };
+
+Y.esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+Y.fmtT = new Intl.DateTimeFormat('en-GB', {timeZone:'Europe/Vienna', weekday:'short', hour:'2-digit', minute:'2-digit'});
+Y.fmtD = new Intl.DateTimeFormat('en-GB', {timeZone:'Europe/Vienna', weekday:'short', day:'numeric', month:'short'});
+Y.fmtH = new Intl.DateTimeFormat('en-GB', {timeZone:'Europe/Vienna', hour:'2-digit', hourCycle:'h23'});
+Y.dayKey = t => new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/Vienna'}).format(new Date(t * 1000));
+Y.localOff = t => ((+Y.fmtH.format(new Date(t * 1000)) - new Date(t * 1000).getUTCHours() + 24) % 24) * 3600;
+Y.alignLocal = (t, h = 6) => { const o = Y.localOff(t), s = h * 3600; return Math.ceil((t + o) / s) * s - o };
+Y.median = a => { const s = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 };
+Y.quant = (a, q) => { const s = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!s.length) return null; const i = (s.length - 1) * q, l = Math.floor(i); return s[l] + (s[Math.min(l + 1, s.length - 1)] - s[l]) * (i - l) };
+
+Y.getJSON = async function getJSON(u, n = 3) { try { const r = await fetch(u); if (!r.ok) throw new Error(r.status + ' ' + u.split('?')[0]); return await r.json() } catch (e) { if (n > 1) { await new Promise(r => setTimeout(r, 1500)); return getJSON(u, n - 1) } throw e } };
+Y.loadSmet = async url => { const r = await fetch(url); if (!r.ok) throw new Error(r.status);
+  const txt = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+  let f = [], nod = -999, d = false; const rows = [];
+  for (const ln of txt.split('\n')) { const l = ln.trim(); if (!l) continue; if (l === '[DATA]') { d = true; continue }
+    if (!d) { const m = l.match(/^(\w+)\s*=\s*(.*)$/); if (m) { if (m[1] === 'fields') f = m[2].trim().split(/\s+/); if (m[1] === 'nodata') nod = +m[2] } continue }
+    const p = l.split(/\s+/); const o = {t: Date.parse(p[0]) / 1000}; f.forEach((k, i) => { if (i) { const v = +p[i]; o[k] = (v === nod || isNaN(v)) ? null : v } }); rows.push(o) }
+  return rows };
+
+/* physics */
+Y.esat = T => 6.112 * Math.exp(17.67 * T / (T + 243.5));
+Y.pOfZ = z => 1013.25 * Math.pow(1 - 2.25577e-5 * z, 5.25588);
+Y.wetbulb = (T, RH, p) => { if (T == null || RH == null) return null; const e = Math.min(RH, 100) / 100 * Y.esat(T); let lo = T - 40, hi = T;
+  for (let i = 0; i < 36; i++) { const m = (lo + hi) / 2; if (Y.esat(m) - 0.00066 * (1 + 0.00115 * m) * p * (T - m) - e > 0) hi = m; else lo = m } return (lo + hi) / 2 };
+Y.pSnow = (T, RH) => 1 / (1 + Math.exp(-10.04 + 1.41 * T + 0.09 * Math.min(100, Math.max(0, RH))));
+Y.profileFrom = (get, i, z0) => { const pts = []; const T2 = get('temperature_2m')?.[i], R2 = get('relative_humidity_2m')?.[i];
+  if (T2 != null && R2 != null) pts.push({z: z0, T: T2, RH: R2});
+  for (const L of Y.LEVELS) { const z = get('geopotential_height_' + L + 'hPa')?.[i], T = get('temperature_' + L + 'hPa')?.[i], R = get('relative_humidity_' + L + 'hPa')?.[i];
+    if (z != null && T != null && R != null && z > z0 + 40) pts.push({z, T, RH: R}) }
+  pts.sort((a, b) => a.z - b.z); return pts.length >= 2 ? pts : null };
+Y.interpAt = (p, z) => { if (z <= p[0].z) return {T: p[0].T + 0.0065 * (p[0].z - z), RH: p[0].RH};
+  for (let i = 1; i < p.length; i++) if (z <= p[i].z) { const a = p[i - 1], b = p[i], w = (z - a.z) / (b.z - a.z); return {T: a.T + (b.T - a.T) * w, RH: a.RH + (b.RH - a.RH) * w} }
+  return {T: p.at(-1).T, RH: p.at(-1).RH} };
+const biasAt = (b, z) => { const f = Math.max(0, Math.min(1, (z - 600) / 800)); return (1 - f) * b.bl + f * b.bh };
+/* column on the height grid: corrected temperature, humidity, p(snow) */
+Y.column = (pts, b, w, cool) => { const n = Y.ZG.length, T = new Float32Array(n), RH = new Float32Array(n), P = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const v = Y.interpAt(pts, Y.ZG[k]); T[k] = v.T - (b ? w * biasAt(b, Y.ZG[k]) : 0); RH[k] = v.RH }
+  if (cool > 0) { let top = -1; for (let k = n - 1; k >= 0; k--) if (T[k] > 0) { top = k; break }
+    for (let k = 0; k <= top; k++) if (T[k] > 0) T[k] = Math.max(0, T[k] - cool) }
+  for (let k = 0; k < n; k++) P[k] = Y.pSnow(T[k], RH[k]);
+  return {T, RH, P} };
+/* height where p(snow) falls below q, scanning down from the top */
+Y.levelOf = (P, q) => { const n = P.length; if (P[n - 1] < q) return {z: Y.ZG[n - 1], above: true};
+  for (let k = n - 2; k >= 0; k--) if (P[k] < q) { const w = (q - P[k]) / (P[k + 1] - P[k] || 1); return {z: Y.ZG[k] + w * (Y.ZG[k + 1] - Y.ZG[k])} }
+  return {z: Y.ZG[0], below: true} };
+Y.atZ = (A, z) => { const f = (z - Y.ZG[0]) / 25, k = Math.max(0, Math.min(Y.ZG.length - 2, Math.floor(f))), w = Math.max(0, Math.min(1, f - k)); return A[k] * (1 - w) + A[k + 1] * w };
+/* zero-degree line from a temperature column */
+Y.zeroLine = T => { for (let k = T.length - 2; k >= 0; k--) if (T[k] > 0 && T[k + 1] <= 0) return Y.ZG[k] + T[k] / (T[k] - T[k + 1]) * 25; return T[0] <= 0 ? null : Y.ZG.at(-1) };
+
+/* data */
+const D = Y.D = {};
+const PLV = []; for (const L of Y.LEVELS) PLV.push('temperature_' + L + 'hPa', 'relative_humidity_' + L + 'hPa', 'geopotential_height_' + L + 'hPa');
+Y.PLV = PLV;
+Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', ...PLV];
+  D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`)).hourly };
+Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson');
+  D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[0],
+    d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
+  const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
+  const ser = await Promise.all(sel.map(s => Y.loadSmet(s.url).then(r => [s, r]).catch(() => [s, []])));
+  const H = {}, HS = {};
+  for (const [s, rows] of ser) { HS[s.id] = rows.filter(r => r.HS != null).map(r => [r.t, r.HS]);
+    if (!Y.CORR.includes(s.id)) continue;
+    for (const r of rows) { if (r.t % HR || r.TA == null || r.RH == null) continue; (H[r.t] ??= {})[s.id] = {z: s.z, T: r.TA - 273.15, RH: r.RH * 100} } }
+  D.obs = H; D.hs = HS };
+/* MOSMIX copy written by the GitHub job to the 'archive' branch */
+Y.loadMos = async () => { const h = location.hostname, m = h.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/').filter(Boolean)[0];
+  const urls = []; if (m && repo) urls.push(`https://raw.githubusercontent.com/${m[1]}/${repo}/archive/latest/mosmix.json`); if (location.hostname === 'localhost') urls.push('data/mosmix.json');
+  for (const u of urls) { try { D.mos = await Y.getJSON(u, 1); return } catch (e) {} } };
+Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km?lat_lon=${Y.LAT},${Y.LON}&parameters=rr,t2m,rh2m,pt,ff&output_format=geojson`);
+  const P = j.features[0].properties.parameters, t = j.timestamps.map(s => Date.parse(s) / 1000); let prev = 0;
+  D.nc = t.map((ts, i) => { const c = P.rr.data[i] ?? prev, rr = Math.max(0, c - prev); prev = c; return {t: ts, rr, T: P.t2m.data[i], RH: P.rh2m.data[i], pt: P.pt.data[i], ff: P.ff.data[i]} });
+  D.ncRef = j.reference_time };
+
+/* main computation */
+Y.compute = () => {
+  const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length;
+  const res = Y.MODELS.map(m => { const get = n => h[n + '_' + m.id]; const prof = T.map((t, i) => (t - now) / 3600 > m.maxLead ? null : Y.profileFrom(get, i, Y.ELEV));
+    // temperature bias vs stations, last 6 h, below/above ~800 m
+    const lo = [], hi = []; T.forEach((t, i) => { if (t > now || t < now - 6 * HR || !prof[i]) return; const ob = D.obs?.[t]; if (!ob) return;
+      for (const id in ob) { const o = ob[id]; (o.z < 800 ? lo : hi).push(Y.interpAt(prof[i], o.z).T - o.T) } });
+    const av = a => a.length ? a.reduce((x, y) => x + y) / a.length : null, bl = av(lo), bh = av(hi);
+    const b = {bl: Math.max(-4, Math.min(4, bl ?? bh ?? 0)), bh: Math.max(-4, Math.min(4, bh ?? bl ?? 0)), n: lo.length + hi.length};
+    // melting cooling state: cools 0.46 K per mm of melting precipitation (600 m layer), relaxes with time scale 15 km / wind
+    let C = 0; const cool = [], cols = [], z50 = [], z20 = [], z80 = [], fz = [];
+    T.forEach((t, i) => { const P = prof[i]; const pr = get('precipitation')?.[i] ?? 0, U = Math.max(1, get('wind_speed_850hPa')?.[i] ?? 5);
+      const tau = Math.max(0.3, Math.min(10, 15000 / (U * 3600))); C = C * Math.exp(-1 / tau) + 0.46 * S.cool * pr; C = Math.min(C, 4); cool.push(C);
+      if (!P) { cols.push(null); z50.push(null); z20.push(null); z80.push(null); fz.push(false); return }
+      const w = S.corr && b.n ? Math.pow(0.5, Math.max(0, (t - now) / 3600) / 12) : 0;
+      const col = Y.column(P, b, w, C); cols.push(col);
+      z50.push(Y.levelOf(col.P, 0.5)); z20.push(Y.levelOf(col.P, 0.2)); z80.push(Y.levelOf(col.P, 0.8));
+      const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); let warm = false; for (let k = k0 + 1; k < Math.min(nZ, k0 + 100); k++) if (col.T[k] > 1) warm = true;
+      fz.push(col.T[k0] < 0 && warm) });
+    return {...m, b, cool, cols, z50, z20, z80, fz} });
+  const n = T.length, cons = [], c20 = [], c80 = [], Pm = [], Tm = [], prec = [], fzc = [], coolm = [];
+  for (let i = 0; i < n; i++) { const act = res.filter(m => m.cols[i]);
+    cons.push(Y.median(act.map(m => m.z50[i].z))); c20.push(Y.median(act.map(m => m.z20[i].z))); c80.push(Y.median(act.map(m => m.z80[i].z)));
+    prec.push(Y.median(act.map(m => h['precipitation_' + m.id]?.[i]))); fzc.push(act.filter(m => m.fz[i]).length >= 2); coolm.push(Y.median(act.map(m => m.cool[i])));
+    if (!act.length) { Pm.push(null); Tm.push(null); continue }
+    const P = new Float32Array(nZ), TT = new Float32Array(nZ);
+    for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])) } Pm.push(P); Tm.push(TT) }
+  // measured snowline: p(snow) from station T and RH, crossing 50 %
+  const obs = T.map(t => { const ob = D.obs?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
+    const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < 0.5) return {z: pts.at(-1).z, above: true};
+    for (let k = pts.length - 2; k >= 0; k--) if (p[k] < 0.5) return {z: pts[k].z + (0.5 - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
+    return {z: pts[0].z, below: true} });
+  Y.C = {times: T, now, res, cons, c20, c80, Pm, Tm, prec, fz: fzc, cool: coolm, obs};
+  return Y.C };
+Y.snowFrac = (h, i) => { const P = Y.C.Pm[i]; return P ? Y.atZ(P, h) : 0 };
+Y.tempAt = (h, i) => { const T = Y.C.Tm[i]; return T ? Y.atZ(T, h) : null };
+Y.typeOf = f => f >= 0.8 ? 'S' : f <= 0.2 ? 'R' : 'M';
+})();
