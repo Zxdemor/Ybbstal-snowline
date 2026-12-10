@@ -182,11 +182,13 @@ const PT={1:['Rain','R'],3:['Freezing rain','F'],5:['Snow','S'],6:['Wet snow','M
 function villageObs(){const now=Date.now()/1000,e=(D.eco||[]).find(x=>x.T!=null&&+x.alt<600&&x.t&&now-x.t<3600);if(e)return {name:e.name,T:e.T,RH:e.RH};
  const s=(D.st||[]).find(x=>x.id==='HOYB2');if(s&&s.p.TA!=null&&s.p.RH!=null&&now-Date.parse(s.p.date)/1000<3*HR)return {name:'Hollenstein station',T:s.p.TA-273.15,RH:s.p.RH*100};return null}
 function renderNowcast(){const box=$('nc');if(!D.nc){box.innerHTML='<div style="grid-column:1/-1" class="sub">Nowcast not available right now.</div>';return}
- const ref=villageObs(),dT=ref?ref.T-D.nc[0].T:0,dR=ref?ref.RH-D.nc[0].RH:0,mx=Math.max(0.5,...D.nc.map(s=>s.rr));
- box.innerHTML=D.nc.map(s=>{const T=s.T+dT,RH=Math.max(0,Math.min(100,s.RH+dR)),p=Y.pSnow(T,RH),k=Y.typeOf(p),typ=s.rr<0.01?'dry':k==='S'?'Snow':k==='R'?'Rain':'Mixed',pt=PT[s.pt];
-  const col=k==='S'?'--snow':k==='R'?'--rain':'--mix';
-  return `<div title="INCA itself: ${esc(pt?pt[0]:'no type')}, ${s.T.toFixed(1)} °C, ${Math.round(s.RH)} %"><span class="lab"><b>${esc(Y.fmtH.format(new Date(s.t*1000)))}:${String(new Date(s.t*1000).getUTCMinutes()).padStart(2,'0')}</b>${s.rr.toFixed(2)} mm<br>${esc(typ)}<br>${T.toFixed(1)} °C · ${Math.round(p*100)} %</span><span class="bar" style="height:${s.rr<0.01?0:Math.max(3,s.rr/mx*40)}px;background:var(${col})"></span></div>`}).join('');
- $('ncsub').textContent=`GeoSphere INCA nowcast from ${tf(Date.parse(D.ncRef)/1000)} (1 km, every 15 minutes) at Hollenstein: precipitation in 15 minutes, temperature, and the chance of snow.`+(ref?` INCA's temperature and humidity are shifted to match the ${ref.name} now (${dT>=0?'+':''}${dT.toFixed(1)} K, ${dR>=0?'+':''}${Math.round(dR)} % humidity), because INCA misses the cold, damp valley air.`:' No village measurement available to correct INCA right now.')}
+ // temperature and humidity: start at the measurement now, follow the corrected model trend, relax to the corrected models (e-folding 1.5 h)
+ const ref=villageObs(),now=Date.now()/1000,m0s=Y.C?Y.stateAt(ELEV,now):null,mx=Math.max(0.5,...D.nc.map(s=>s.rr));
+ const st=t=>{const m=Y.C?Y.stateAt(ELEV,t):null;if(!m)return {T:D.nc[0].T,RH:D.nc[0].RH,src:'INCA'};if(!ref||!m0s)return {...m,src:'models'};
+  const w=Math.exp(-Math.max(0,t-now)/5400);return {T:w*(ref.T+m.T-m0s.T)+(1-w)*m.T,RH:Math.max(0,Math.min(100,w*(ref.RH+m.RH-m0s.RH)+(1-w)*m.RH)),src:'blend'}};
+ box.innerHTML=D.nc.map(s=>{const v=st(s.t),p=Y.pSnow(v.T,v.RH),k=Y.typeOf(p),typ=s.rr<0.01?'dry':k==='S'?'Snow':k==='R'?'Rain':'Mixed',pt=PT[s.pt],col=k==='S'?'--snow':k==='R'?'--rain':'--mix';
+  return `<div title="INCA nowcast itself: ${esc(pt?pt[0]:'no type')}, ${s.T.toFixed(1)} °C, ${Math.round(s.RH)} % humidity"><span class="lab"><b>${esc(Y.fmtH.format(new Date(s.t*1000)))}:${String(new Date(s.t*1000).getUTCMinutes()).padStart(2,'0')}</b>${s.rr.toFixed(2)} mm<br>${esc(typ)}<br>${v.T.toFixed(1)} °C · ${Math.round(p*100)} %</span><span class="bar" style="height:${s.rr<0.01?0:Math.max(3,s.rr/mx*40)}px;background:var(${col})"></span></div>`}).join('');
+ $('ncsub').textContent=`Precipitation every 15 minutes from GeoSphere's INCA nowcast (${tf(Date.parse(D.ncRef)/1000)}). INCA's own temperature and humidity often miss the cold, damp valley air, so the temperature and snow chance shown here start from ${ref?'the '+ref.name+' now ('+ref.T.toFixed(1)+' °C, '+Math.round(ref.RH)+' %)':'the station-corrected models'}${ref?' and blend into the station-corrected model forecast over about 1–2 hours, following its trend':''}. Hover a tile for INCA's own values.`}
 
 /* ---------- main chart ---------- */
 function xr(W,padL,padR){const c=Y.C,t0=c.now-24*HR,t1=c.now+72*HR;return {t0,t1,x:t=>padL+(t-t0)/(t1-t0)*(W-padL-padR)}}
@@ -308,13 +310,12 @@ function renderEns(){const pc=v=>Math.max(0,Math.min(100,(v-400)/1600*100));$('t
 function renderEcoList(){$('ecoList').innerHTML=eco.map((e,i)=>`<li>${esc(e.name)} · ${esc(e.alt)} m · ${esc(e.mac)} <button data-i="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">None added yet.</li>'}
 
 function draw(){drawMain();drawPrec();drawTH();drawHs();drawProf()}
-function renderAll(){try{Y.compute();renderKpis();renderLegend();renderBlocks();renderStations();draw()}catch(e){status('Could not compute: '+e.message,true);console.error(e)}
+function renderAll(){try{Y.compute();renderNowcast();renderKpis();renderLegend();renderBlocks();renderStations();draw()}catch(e){status('Could not compute: '+e.message,true);console.error(e)}
  if(D.ens){try{computeEns();renderEns()}catch(e){console.error(e)}}}
 async function loadAll(){status('Loading forecasts, nowcast and stations…');
  const jobs=[['forecast',Y.loadDet()],['stations',Y.loadStations()],['ensemble',loadEns()],['nowcast',Y.loadNowcast()],['DWD MOS',Y.loadMos()],['Ecowitt',loadEco()]];
  const r=await Promise.allSettled(jobs.map(j=>j[1]));const bad=jobs.filter((j,i)=>r[i].status==='rejected').map(j=>j[0]);if(!D.mos)bad.push('DWD MOS');
- renderNowcast();
- if(!D.det){status('Forecast data could not be loaded ('+(r[0].reason?.message||'')+'). Try Reload.',true);return}
+ if(!D.det){renderNowcast();status('Forecast data could not be loaded ('+(r[0].reason?.message||'')+'). Try Reload.',true);return}
  renderAll();status('Updated '+tf(Date.now()/1000)+(D.mos?' · DWD MOS issued '+tf(Date.parse(D.mos.issue)/1000):'')+(bad.length?' · not available: '+[...new Set(bad)].join(', '):''),bad.length>0)}
 
 const ro=new ResizeObserver(draw);for(const id of ['main','prec','th','hs','prof'])ro.observe($(id));

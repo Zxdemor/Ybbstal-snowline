@@ -125,21 +125,25 @@ Y.compute = () => {
       const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); let warm = false; for (let k = k0 + 1; k < Math.min(nZ, k0 + 100); k++) if (col.T[k] > 1) warm = true;
       fz.push(col.T[k0] < 0 && warm) });
     return {...m, b: bNow, cool: coolEff, cols, z50, z20, z80, fz} });
-  const n = T.length, cons = [], c20 = [], c80 = [], Pm = [], Tm = [], prec = [], fzc = [], coolm = [];
+  const n = T.length, cons = [], c20 = [], c80 = [], Pm = [], Tm = [], Rm = [], prec = [], fzc = [], coolm = [];
   for (let i = 0; i < n; i++) { const act = res.filter(m => m.cols[i]);
     cons.push(Y.median(act.map(m => m.z50[i].z))); c20.push(Y.median(act.map(m => m.z20[i].z))); c80.push(Y.median(act.map(m => m.z80[i].z)));
     prec.push(Y.median(act.map(m => h['precipitation_' + m.id]?.[i]))); fzc.push(act.filter(m => m.fz[i]).length >= 2); coolm.push(Y.median(act.map(m => m.cool[i])));
-    if (!act.length) { Pm.push(null); Tm.push(null); continue }
-    const P = new Float32Array(nZ), TT = new Float32Array(nZ);
-    for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])) } Pm.push(P); Tm.push(TT) }
+    if (!act.length) { Pm.push(null); Tm.push(null); Rm.push(null); continue }
+    const P = new Float32Array(nZ), TT = new Float32Array(nZ), RR = new Float32Array(nZ);
+    for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])); RR[k] = Y.median(act.map(m => m.cols[i].RH[k])) } Pm.push(P); Tm.push(TT); Rm.push(RR) }
   // measured snowline: p(snow) from station T and RH, crossing 50 %
   const obs = T.map(t => { const ob = D.obs?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
     const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < 0.5) return {z: pts.at(-1).z, above: true};
     for (let k = pts.length - 2; k >= 0; k--) if (p[k] < 0.5) return {z: pts[k].z + (0.5 - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
     return {z: pts[0].z, below: true} });
-  Y.C = {times: T, now, res, cons, c20, c80, Pm, Tm, prec, fz: fzc, cool: coolm, obs};
+  Y.C = {times: T, now, res, cons, c20, c80, Pm, Tm, Rm, prec, fz: fzc, cool: coolm, obs};
   return Y.C };
 Y.snowFrac = (h, i) => { const P = Y.C.Pm[i]; return P ? Y.atZ(P, h) : 0 };
 Y.tempAt = (h, i) => { const T = Y.C.Tm[i]; return T ? Y.atZ(T, h) : null };
+/* corrected model median temperature and humidity at height h for any time (linear between hours) */
+Y.stateAt = (h, t) => { const c = Y.C, T = c.times; let i = T.findIndex(x => x >= t); if (i <= 0) i = Math.max(1, i < 0 ? T.length - 1 : 1);
+  const a = i - 1, w = Math.max(0, Math.min(1, (t - T[a]) / (T[i] - T[a]))); if (!c.Tm[a] || !c.Tm[i]) return null;
+  return {T: Y.atZ(c.Tm[a], h) * (1 - w) + Y.atZ(c.Tm[i], h) * w, RH: Y.atZ(c.Rm[a], h) * (1 - w) + Y.atZ(c.Rm[i], h) * w} };
 Y.typeOf = f => f >= 0.8 ? 'S' : f <= 0.2 ? 'R' : 'M';
 })();
