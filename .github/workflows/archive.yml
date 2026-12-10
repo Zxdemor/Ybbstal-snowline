@@ -1,8 +1,8 @@
-name: Archive forecasts and stations
+name: Archive forecasts, stations and DWD MOSMIX
 
 on:
   schedule:
-    - cron: "41 2,8,14,20 * * *"   # every 6 h, after the C-LAEF runs are published
+    - cron: "41 1,4,7,10,13,16,19,22 * * *"   # every 3 h (DWD MOSMIX every run, model archive every 6 h)
   workflow_dispatch:               # "Run workflow" button for a manual test
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
             git worktree add --detach arch
             cd arch && git switch --orphan archive
           fi
-          mkdir -p archive && cp -r /tmp/out/* archive/
-          git add archive
+          cp -r /tmp/out/* .
+          git add archive latest
           git commit -q -m "archive $(date -u +%Y-%m-%dT%H%MZ)"
           git push origin archive
