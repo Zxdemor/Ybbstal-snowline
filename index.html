@@ -99,7 +99,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 
 <section class="band alt" id="stations-sec"><div class="wrap">
   <h2>Stations right now</h2>
-  <p class="sub">Chance that precipitation would fall as snow at each station's height, from its temperature and humidity. Filled dots (●) are the stations used for the measured snowline and the model correction (Hollenstein, Lunz, Königsberg, Hochkar, and your Ecowitt station if switched on); hollow dots are neighbours shown for comparison, such as Weyer and Waidhofen; orange dots are your Ecowitt stations. The measured snowline is where this profile crosses the snowline threshold. The dashed line is the corrected model median for this hour.</p>
+  <p class="sub">Chance that precipitation would fall as snow at each station's height, from its temperature and humidity. Filled dots (●) are the stations used for the measured snowline and the model correction (Hollenstein, Lunz, Königsberg, Palfau Hochkogel, Hochkar, your Ecowitt station and the WU stations you picked, if switched on); hollow dots are neighbours shown for comparison, such as Weyer and Waidhofen; orange dots are your Ecowitt stations, green ones Weather Underground stations. Values that fail the quality control are marked ⚠ and left out. The measured snowline is where this profile crosses the snowline threshold. The dashed line is the corrected model median for this hour.</p>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;align-items:start">
     <div class="fig" id="prof" style="min-height:380px"><svg id="svgProf"></svg></div>
     <div class="scroll"><table id="tblSt"><thead><tr><th>Station</th><th>m</th><th>Temp</th><th>RH</th><th>Snow chance</th><th>Snow</th><th>24 h</th><th>Age</th></tr></thead><tbody></tbody></table></div>
@@ -119,6 +119,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     <h2>Settings</h2>
     <div class="field"><label for="q">Snowline means: lowest height where…</label><select id="q"><option value="0.5">snow and rain are equally likely (50 %)</option><option value="0.7">it is mostly snow (70 %, default)</option><option value="0.8">it is clearly snow (80 %)</option></select></div>
     <div class="field"><label for="ueco">Use my Ecowitt stations for the measured snowline and the correction</label><select id="ueco"><option value="1">Yes</option><option value="0">No, only show them</option></select></div>
+    <div class="field"><label for="uwu">Use Weather Underground stations for the measured snowline and the correction</label><select id="uwu"><option value="1">Yes</option><option value="0">No, only show them</option></select></div>
     <div class="field"><label for="cool">Extra cooling from melting snow in the valley</label><select id="cool"><option value="0">Off</option><option value="0.5">Medium (default)</option><option value="1">Strong</option></select></div>
     <div class="field"><label for="corr">Correct models with the valley stations</label><select id="corr"><option value="1">Yes, fading out over about a day</option><option value="0">No, raw model profiles</option></select></div>
     <div class="field"><label for="vsnow">Snow depth in the village now (cm), start of the projection</label><input id="vsnow" type="number" min="0" max="300" step="1"></div>
@@ -136,17 +137,24 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
       <div class="field" style="align-self:end"><button type="submit">Add station</button></div>
     </form>
     <ul class="eco" id="ecoList"></ul>
+    <h2 style="margin-top:22px">Weather Underground</h2>
+    <p class="note">Pick the personal weather stations you trust, ideally in the Ybbstal and its side valleys, or on exposed hilltops. Needs your own WU API key (free once your station sends data to WU: wunderground.com → My Profile → API Keys). Key and choice are saved only in this browser.</p>
+    <form id="wuForm" style="display:flex;gap:8px;flex-wrap:wrap"><input id="wuKey" type="password" autocomplete="off" placeholder="WU API key" style="flex:1 1 220px"><button type="submit">Save</button><button type="button" id="wuDel">Remove</button></form>
+    <p class="note" id="wuNote"></p>
+    <button type="button" id="wuFind">Find stations near Hollenstein</button>
+    <div class="scroll" id="wuCand" style="margin-top:10px"></div>
+    <ul class="eco" id="wuList"></ul>
   </div>
 </div></section>
 
 <section class="band"><div class="wrap">
   <h2>How this works</h2>
-  <p class="sub"><b>Models</b> (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 (48 h), ICON-EU (5 days), ECMWF IFS and AIFS (10 days). For each hour, temperature and humidity at the village (460 m) and on pressure levels up to 700 hPa give a profile. <b>Station correction:</b> each model's temperature error at Hollenstein, Lunz, Königsberg and Hochkar (not Waidhofen: its broad valley is not as cold as Hollenstein's) over the 6 hours before is worked out per station and interpolated by height, then subtracted; for the future it fades with a 12-hour half-life. Past hours are corrected only with what was known 1–6 hours before, so the past can be compared fairly with the measured snowline. <b>Melting cooling:</b> precipitation that melts cools the air below the 0 °C level by about 0.46 K per mm (a 600 m layer); wind at 850 hPa replaces that air on a time scale of 15 km ÷ wind speed, so the effect is strong when it is calm and weak when it is windy. The strength setting scales it, because the models already contain part of it; with the station correction on, only the cooling added since the correction window counts, since the stations already measured the rest. To be calibrated with the archive. <b>Snow or rain</b> at a height: p(snow) = 1 / (1 + e^(−10.04 + 1.41·T + 0.09·RH)) (Jennings et al. 2018, Nature Communications 9:1148). The snowline is where p(snow) reaches the chosen threshold; fresh-snow amounts use p(snow) itself at each height. <b>Measured snowline:</b> the stations form a vertical profile from about 460 to 1770 m even though they are up to about 20 km apart, so it assumes the air is similar across that area; the crossing usually falls between Hollenstein/your station and Königsberg, which are close together. A warm layer above sub-zero valley air is flagged as freezing-rain risk (⚠).</p>
+  <p class="sub"><b>Models</b> (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 (48 h), ICON-EU (5 days), ECMWF IFS and AIFS (10 days). For each hour, temperature and humidity at the village (460 m) and on pressure levels up to 700 hPa give a profile. <b>Station correction:</b> each model's temperature error at Hollenstein, Lunz, Königsberg and Hochkar (not Waidhofen: its broad valley is not as cold as Hollenstein's) over the 6 hours before is worked out per station and interpolated by height, then subtracted; for the future it fades with a 12-hour half-life. Past hours are corrected only with what was known 1–6 hours before, so the past can be compared fairly with the measured snowline. <b>Melting cooling:</b> precipitation that melts cools the air below the 0 °C level by about 0.46 K per mm (a 600 m layer); wind at 850 hPa replaces that air on a time scale of 15 km ÷ wind speed, so the effect is strong when it is calm and weak when it is windy. The strength setting scales it, because the models already contain part of it; with the station correction on, only the cooling added since the correction window counts, since the stations already measured the rest. To be calibrated with the archive. <b>Snow or rain</b> at a height: p(snow) = 1 / (1 + e^(−10.04 + 1.41·T + 0.09·RH)) (Jennings et al. 2018, Nature Communications 9:1148). The snowline is where p(snow) reaches the chosen threshold; fresh-snow amounts use p(snow) itself at each height. <b>Quality control:</b> every station value (hourly and current) is dropped if it is outside −40…40 °C or 5…105 % humidity, jumps by more than 6 K against the hours before and after, or is more than 12 K (personal stations: 9 K) away from the uncorrected models at that height. A station that failed more than 20 % of its values in the last 24 hours is left out completely until it recovers. The limits are wide on purpose: cold valley air can be 5–8 K colder than the models. Lunz and Waidhofen use GeoSphere's TAWES data, which updates every 10 minutes. <b>Measured snowline:</b> the stations form a vertical profile from about 460 to 1770 m even though they are up to about 20 km apart, so it assumes the air is similar across that area; the crossing usually falls between Hollenstein/your station and Königsberg, which are close together. A warm layer above sub-zero valley air is flagged as freezing-rain risk (⚠).</p>
   <p class="sub">Data: Open-Meteo.com (CC BY 4.0) with GeoSphere Austria, DWD and ECMWF; GeoSphere Data Hub INCA nowcast (CC BY 4.0); DWD MOSMIX (DWD open data); avalanche warning service / Hydrographischer Dienst Niederösterreich / GeoSphere via lawinen.at; webcams foto-webcam.eu. Experimental, not an official forecast.</p>
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=5"></script>
+<script src="core.js?v=7"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to index.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -160,7 +168,7 @@ const tf=t=>Y.fmtT.format(new Date(t*1000));
 const hex=h=>{h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))};
 const DV=['#0e3d7e','#338ced','#cce3fd','#efefef','#f8c9c9','#ec4647','#9b1c1d'].map(hex);
 const dv=x=>{const f=(Math.max(-8,Math.min(8,x))+8)/16*(DV.length-1);const i=Math.min(DV.length-2,Math.floor(f)),w=f-i;return DV[i].map((v,k)=>v+(DV[i+1][k]-v)*w)};
-$('cool').value=String(S.cool);$('q').value=String(S.q);$('ueco').value=String(S.useEco);document.querySelectorAll('.qtxt').forEach(e=>e.textContent=Math.round(S.q*100));$('corr').value=String(S.corr);$('vsnow').value=S.villageSnow||0;$('vsn').textContent=S.villageSnow||0;
+$('cool').value=String(S.cool);$('uwu').value=String(S.useWU);$('wuNote').textContent=Y.store.get('wukey','')?'A WU key is saved in this browser.':'No WU key saved.';$('q').value=String(S.q);$('ueco').value=String(S.useEco);document.querySelectorAll('.qtxt').forEach(e=>e.textContent=Math.round(S.q*100));$('corr').value=String(S.corr);$('vsnow').value=S.villageSnow||0;$('vsn').textContent=S.villageSnow||0;
 let eco=Y.store.get('ecowitt',[]);D.eco=[];const loadEco=Y.loadEco;
 async function loadEns(){const v=['temperature_2m','relative_humidity_2m','precipitation'];for(const L of [1000,925,850,700])v.push('temperature_'+L+'hPa','relative_humidity_'+L+'hPa','geopotential_height_'+L+'hPa');
  D.ens=(await Y.getJSON(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${ELEV}&forecast_days=10&timeformat=unixtime&models=ecmwf_ifs025&hourly=${v.join(',')}`,2,{timeout:40000})).hourly}
@@ -266,7 +274,7 @@ function renderBlocks(){const c=Y.C,tb=$('tblBlocks').tBodies[0],start=Y.alignLo
  tb.innerHTML=rows}
 
 /* ---------- snow on the ground ---------- */
-const HSST=[['KOHO2','Königsberg 1001 m','--m1'],['NSCH2','Neuhaus 1076 m','--m3'],['HOSO2','Hochkar 1492 m','--m2'],['OTLA2','Lackenhof 809 m','--m4']];
+const HSST=[['KOHO2','Königsberg 1001 m','--m1'],['NSCH2','Neuhaus 1076 m','--m3'],['HOSO2','Hochkar 1492 m','--m2'],['PALF2','Palfau Hochkogel 1541 m','--m5'],['OTLA2','Lackenhof 809 m','--m4']];
 function projection(){const c=Y.C,i0=c.times.findIndex(t=>t>=c.now);const last=id=>{const s=D.hs?.[id];return s&&s.length?s.at(-1)[1]*100:null};
  return [[ELEV,S.villageSnow||0,'Village 460 m'],[1000,last('KOHO2'),'1000 m'],[1500,last('HOSO2'),'1500 m']].filter(p=>p[1]!=null).map(([z,h0,n])=>{let h=h0;const out=[[c.times[i0],h]];
   for(let i=i0+1;i<c.times.length&&c.times[i]<=c.now+72*HR;i++){const T=Y.tempAt(z,i),pr=c.prec[i]??0,f=Y.snowFrac(z,i);if(T==null)break;
@@ -284,10 +292,17 @@ function drawHs(){const s=$('svgHs'),W=s.clientWidth,H=s.clientHeight;if(!W||!Y.
 
 /* ---------- stations ---------- */
 function renderStations(){const tb=$('tblSt').tBodies[0],now=Date.now()/1000;
- const r=[...(D.st||[]),...(D.tawes||[])].filter(s=>s.d<33).map(s=>{const p=s.p,T=p.TA!=null?p.TA-273.15:null,RH=p.RH!=null?p.RH*100:null;return {name:s.name,z:s.z,T,RH,ps:T!=null&&RH!=null?Y.pSnow(T,RH):null,hs:p.HS,hsd:p.HSD_24,age:now-Date.parse(p.date)/1000,core:Y.CORR.includes(s.id),tawes:s.tawes}});
- for(const e of D.eco||[])r.push({name:e.name+' (Ecowitt)',z:+e.alt,T:e.T??null,RH:e.RH??null,ps:e.T!=null?Y.pSnow(e.T,e.RH):null,age:e.t?now-e.t:null,err:e.err||(S.useEco&&e.histErr?'history: '+e.histErr:''),eco:true,core:!!(S.useEco&&e.hist)});
+ const tw={};for(const t of D.tawes||[])if(t.lawis)tw[t.lawis]=t;
+ const iNow=Y.C.times.reduce((b,t,i)=>Math.abs(t-now)<Math.abs(Y.C.times[b]-now)?i:b,0);
+ const r=[...(D.st||[]),...(D.tawes||[]).filter(t=>!t.lawis)].filter(s=>s.d<33).map(s=>{let p=s.p,src='';const t=tw[s.id];
+  if(t&&t.p.TA!=null&&Date.parse(t.p.date)>=Date.parse(p.date))({p}={p:{...p,TA:t.p.TA,RH:t.p.RH,date:t.p.date}}),src=' · TAWES';
+  const T=p.TA!=null?p.TA-273.15:null,RH=p.RH!=null?p.RH*100:null;return {name:s.name+src,z:s.z,T,RH,hs:p.HS,hsd:p.HSD_24,age:now-Date.parse(p.date)/1000,core:Y.CORR.includes(s.id),tawes:s.tawes&&!s.lawis,id:s.id}});
+ for(const e of D.eco||[])r.push({id:'ECO'+e.idx,name:e.name+' (Ecowitt)',z:+e.alt,T:e.T??null,RH:e.RH??null,age:e.t?now-e.t:null,err:e.err||(S.useEco&&e.histErr?'history: '+e.histErr:''),eco:true,pws:true,core:!!(S.useEco&&e.hist)});
+ for(const w of D.wu||[])r.push({id:'WU:'+w.id,name:(w.name||w.id)+' (WU '+w.id+')',z:w.z??'–',T:w.T??null,RH:w.RH??null,age:w.t?now-w.t:null,err:w.err||(S.useWU&&w.histErr?'history: '+w.histErr:''),wu:true,pws:true,core:!!(S.useWU&&w.hist)});
+ // quality control of the current readings (same check as for the hourly values)
+ for(const x of r){const why=(x.id&&D.qc?.[x.id]?.station)||(x.T!=null&&x.RH!=null&&+x.z>0?Y.qcValue({T:x.T,RH:x.RH,pws:x.pws},Y.rawT(iNow,+x.z)):null);if(why){x.qc=why;x.core=false}x.ps=!x.qc&&x.T!=null&&x.RH!=null?Y.pSnow(x.T,x.RH):null}
  r.sort((a,b)=>b.z-a.z);D.rows=r;
- tb.innerHTML=r.map(s=>`<tr><td>${s.core?'<b>●</b> ':''}${esc(s.name)}${s.tawes?' <span class="sub">(other valley)</span>':''}${s.err?` <span class="fz">${esc(s.err)}</span>`:''}</td><td>${s.z}</td><td>${s.T!=null?s.T.toFixed(1)+' °C':'–'}</td><td>${s.RH!=null?Math.round(s.RH)+' %':'–'}</td><td>${s.ps!=null?'<b>'+Math.round(s.ps*100)+' %</b>':'–'}</td><td>${s.hs!=null?Math.round(s.hs*100)+' cm':''}</td><td>${s.hsd!=null?(s.hsd>0?'+':'')+Math.round(s.hsd*100)+' cm':''}</td><td>${s.age!=null?(s.age<5400?Math.round(s.age/60)+' min':Math.round(s.age/3600)+' h'):''}</td></tr>`).join('')}
+ tb.innerHTML=r.map(s=>`<tr><td>${s.core?'<b>●</b> ':''}${esc(s.name)}${s.tawes?' <span class="sub">(other valley)</span>':''}${s.err?` <span class="fz">${esc(s.err)}</span>`:''}${s.qc?` <span class="fz" title="Excluded by the quality control">⚠ excluded: ${esc(s.qc)}</span>`:''}</td><td>${s.z}</td><td>${s.T!=null?s.T.toFixed(1)+' °C':'–'}</td><td>${s.RH!=null?Math.round(s.RH)+' %':'–'}</td><td>${s.ps!=null?'<b>'+Math.round(s.ps*100)+' %</b>':'–'}</td><td>${s.hs!=null?Math.round(s.hs*100)+' cm':''}</td><td>${s.hsd!=null?(s.hs!=null&&s.hs>0.2&&s.hsd>=s.hs*0.95?'<span class="sub" title="Change equals the whole snow depth: probably a gap in the data">?</span>':(s.hsd>0?'+':'')+Math.round(s.hsd*100)+' cm'):''}</td><td>${s.age!=null?(s.age<5400?Math.round(s.age/60)+' min':Math.round(s.age/3600)+' h'):''}</td></tr>`).join('')}
 function drawProf(){const s=$('svgProf'),W=s.clientWidth,H=s.clientHeight;if(!W||!D.rows||!Y.C)return;const c=Y.C,pts=D.rows.filter(r=>r.ps!=null&&(r.age==null||r.age<3*HR));
  const padL=46,padR=12,padT=12,padB=34,zmin=300,zmax=2000,x=v=>padL+v*(W-padL-padR),y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(H-padT-padB);let g='';
  for(let z=400;z<=2000;z+=200)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(z)}" y2="${y(z)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
@@ -295,7 +310,7 @@ function drawProf(){const s=$('svgProf'),W=s.clientWidth,H=s.clientHeight;if(!W|
  g+=`<text x="${(padL+W-padR)/2}" y="${H-4}" text-anchor="middle" font-size="11" fill="var(--ink2)">Snow chance %</text><line x1="${x(S.q)}" x2="${x(S.q)}" y1="${padT}" y2="${H-padB}" stroke="var(--snow)" stroke-width="2"/>`;
  const iNow=c.times.reduce((b,t,i)=>Math.abs(t-c.now)<Math.abs(c.times[b]-c.now)?i:b,0),P=c.Pm[iNow];
  if(P)g+=`<path d="M${Y.ZG.filter(z=>z>=ELEV&&z<=zmax).map(z=>x(Y.atZ(P,z))+' '+y(z)).join('L')}" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-dasharray="5 4"/>`;
- g+=pts.map(p=>`<circle cx="${x(p.ps)}" cy="${y(p.z)}" r="5" fill="${p.eco?'var(--m2)':p.core?'var(--ink)':'var(--bg)'}" stroke="${p.core||p.eco?'var(--bg)':'var(--ink2)'}" stroke-width="${p.core||p.eco?2:1.5}"><title>${esc(p.name)}: ${Math.round(p.ps*100)} % at ${p.z} m</title></circle>`).join('');
+ g+=pts.map(p=>`<circle cx="${x(p.ps)}" cy="${y(p.z)}" r="5" fill="${p.eco?'var(--m2)':p.wu?'var(--m3)':p.core?'var(--ink)':'var(--bg)'}" stroke="${p.core||p.eco||p.wu?'var(--bg)':'var(--ink2)'}" stroke-width="${p.core||p.eco||p.wu?2:1.5}"><title>${esc(p.name)}: ${Math.round(p.ps*100)} % at ${p.z} m</title></circle>`).join('');
  const ob=[...c.obs].reverse().find(o=>o);if(ob&&!ob.below&&!ob.above)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(ob.z)}" y2="${y(ob.z)}" stroke="var(--snow)" stroke-dasharray="3 3"/><text x="${W-padR-4}" y="${y(ob.z)-5}" text-anchor="end" font-size="12" font-weight="600" fill="var(--ink)">measured snowline ${m0(ob.z)}</text>`;
  s.innerHTML=g}
 
@@ -320,8 +335,8 @@ async function loadEnsIfVisible(force){if(!force&&Date.now()-ensAt<30*60*1000)re
 async function loadAll(){if(loading)return;loading=true;Y.stale=null;status('Loading forecasts and stations…');const bad=[];
  try{
   // 1) what the main charts need; draw as soon as it is there
-  const side=[['nowcast',Y.loadNowcast()],['DWD MOS',Y.loadMos()],['Weyer',Y.loadTawes()]];const pEco=loadEco().catch(()=>{});
-  let stDone=false;const pSt=Promise.all([Y.loadStations(),pEco]).then(r=>r[0]).catch(e=>bad.push('stations ('+e.message+')')).finally(()=>{stDone=true});
+  const side=[['nowcast',Y.loadNowcast()],['DWD MOS',Y.loadMos()],['Weather Underground',Y.loadWU()]];const pEco=loadEco().catch(()=>{}),pTw=Y.loadTawes().catch(()=>bad.push('TAWES'));
+  let stDone=false;const pSt=Promise.all([Y.loadStations(),pEco,pTw]).then(r=>r[0]).catch(e=>bad.push('stations ('+e.message+')')).finally(()=>{stDone=true});
   try{await Y.loadDet()}catch(e){if(!D.det){status('Forecast data could not be loaded: '+e.message+'. Try Reload later.',true);return}}
   // draw the forecast without waiting long for the stations; redraw with the station correction when they arrive
   await Promise.race([pSt,new Promise(r=>setTimeout(r,6000))]);renderAll();
@@ -334,10 +349,20 @@ async function loadAll(){if(loading)return;loading=true;Y.stale=null;status('Loa
  }catch(e){status('Error: '+e.message,true);console.error(e)}finally{loading=false}}
 
 const ro=new ResizeObserver(draw);for(const id of ['main','prec','th','hs','prof'])ro.observe($(id));
-const onSet=()=>{S.q=+$('q').value;S.useEco=+$('ueco').value;document.querySelectorAll('.qtxt').forEach(e=>e.textContent=Math.round(S.q*100));S.cool=+$('cool').value;S.corr=+$('corr').value;S.villageSnow=Math.max(0,+$('vsnow').value||0);$('vsn').textContent=S.villageSnow;Y.saveS();if(D.det)renderAll()};
-['q','ueco','cool','corr','vsnow'].forEach(id=>$(id).addEventListener('change',onSet));$('reload').addEventListener('click',()=>{try{localStorage.removeItem('ybbs.cache.det')}catch(e){}loadAll();ensAt=0});
+const onSet=()=>{S.q=+$('q').value;S.useEco=+$('ueco').value;S.useWU=+$('uwu').value;document.querySelectorAll('.qtxt').forEach(e=>e.textContent=Math.round(S.q*100));S.cool=+$('cool').value;S.corr=+$('corr').value;S.villageSnow=Math.max(0,+$('vsnow').value||0);$('vsn').textContent=S.villageSnow;Y.saveS();if(D.det)renderAll()};
+['q','ueco','uwu','cool','corr','vsnow'].forEach(id=>$(id).addEventListener('change',onSet));$('reload').addEventListener('click',()=>{try{localStorage.removeItem('ybbs.cache.det')}catch(e){}loadAll();ensAt=0});
 $('ecoForm').addEventListener('submit',async e=>{e.preventDefault();eco.push({name:$('eName').value.trim(),alt:+$('eAlt').value,app:$('eApp').value.trim(),api:$('eApi').value.trim(),mac:$('eMac').value.trim()});Y.store.set('ecowitt',eco);e.target.reset();renderEcoList();await loadEco();if(D.det)renderAll()});
 $('ecoList').addEventListener('click',async e=>{const i=e.target.dataset?.i;if(i==null)return;eco.splice(+i,1);Y.store.set('ecowitt',eco);renderEcoList();await loadEco();if(D.det)renderAll()});
+let wusel=Y.store.get('wusel',[]);
+function renderWuList(){$('wuList').innerHTML=wusel.map((w,i)=>`<li>${esc(w.name||w.id)} · ${esc(w.id)} · ${w.z!=null?Math.round(w.z)+' m':'height unknown'} <button data-w="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">No WU stations chosen.</li>'}
+$('wuForm').addEventListener('submit',e=>{e.preventDefault();const k=$('wuKey').value.trim();if(!k)return;Y.store.set('wukey',k);$('wuKey').value='';$('wuNote').textContent='Key saved. Now find and pick stations.'});
+$('wuDel').addEventListener('click',()=>{Y.store.set('wukey','');D.wu=[];$('wuNote').textContent='No WU key saved.';if(D.det)renderAll()});
+$('wuFind').addEventListener('click',async()=>{$('wuCand').innerHTML='<p class="note">Searching…</p>';try{const c=(await Y.findWU()).sort((a,b)=>a.d-b.d);
+ $('wuCand').innerHTML=c.length?`<table><thead><tr><th>Use</th><th>Station</th><th>km</th><th>m</th><th>Temp</th></tr></thead><tbody>${c.map((x,i)=>`<tr><td><input type="checkbox" data-c="${i}" ${wusel.some(w=>w.id===x.id)?'checked':''} style="min-height:auto"></td><td>${esc(x.name||'')} <span class="sub">${esc(x.id)}</span>${x.qc===-1?' <span class="fz">WU flags it as faulty</span>':''}${x.err?' <span class="fz">'+esc(x.err)+'</span>':''}</td><td>${x.d?.toFixed(1)??''}</td><td>${x.z!=null?Math.round(x.z):'?'}</td><td>${x.T!=null?x.T.toFixed(1)+' °C':'–'}</td></tr>`).join('')}</tbody></table><button type="button" id="wuSave" style="margin-top:8px">Use the ticked stations</button>`:'<p class="note">No stations found.</p>';
+ const btn=$('wuSave');if(btn)btn.onclick=async()=>{wusel=[...$('wuCand').querySelectorAll('input[data-c]')].filter(x=>x.checked).map(x=>{const v=c[+x.dataset.c];return {id:v.id,name:v.name,z:v.z}});Y.store.set('wusel',wusel);renderWuList();$('wuCand').innerHTML='';await Y.loadWU();if(D.det)renderAll()}}
+ catch(x){$('wuCand').innerHTML=`<p class="fz">${esc(x.message)}</p>`}});
+$('wuList').addEventListener('click',async e=>{const i=e.target.dataset?.w;if(i==null)return;wusel.splice(+i,1);Y.store.set('wusel',wusel);renderWuList();await Y.loadWU();if(D.det)renderAll()});
+renderWuList();
 renderEcoList();loadAll();setInterval(()=>{if(document.visibilityState==='visible')loadAll()},30*60*1000);
 }
 </script>

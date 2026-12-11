@@ -12,13 +12,14 @@ Y.MODELS = [
   {id:'ecmwf_ifs025', name:'ECMWF IFS', c:'--m4', maxLead:240},
   {id:'ecmwf_aifs025_single', name:'ECMWF AIFS', c:'--m5', maxLead:240}];
 Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
-Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1'];
-Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2'];
+Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'PALF2'];
+Y.EXTRA = {stm: ['PALF2']}; // stations from other provinces' avalanche services
+Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2', 'PALF2'];
 Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
 
 /* settings shared by both pages */
 const KEY = 'ybbs.settings2';
-Y.S = Object.assign({cool: 0.5, corr: 1, villageSnow: 0, q: 0.7, useEco: 1}, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (e) { return {} } })());
+Y.S = Object.assign({cool: 0.5, corr: 1, villageSnow: 0, q: 0.7, useEco: 1, useWU: 1}, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (e) { return {} } })());
 Y.saveS = () => { try { localStorage.setItem(KEY, JSON.stringify(Y.S)) } catch (e) {} };
 Y.store = { get(k, d) { try { const v = localStorage.getItem('ybbs.' + k); return v ? JSON.parse(v) : d } catch (e) { return d } }, set(k, v) { try { localStorage.setItem('ybbs.' + k, JSON.stringify(v)) } catch (e) {} } };
 
@@ -92,6 +93,7 @@ Y.PLV = PLV;
 Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', ...PLV];
   D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, {cache: 'det', maxAge: 900})).hourly };
 Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson', 2, {timeout: 15000});
+  for (const reg in Y.EXTRA) { try { const g2 = await Y.getJSON(`https://lawinen.at/smet/${reg}/stations_${reg}.geojson`, 2, {timeout: 15000}); gj.features.push(...g2.features.filter(f => Y.EXTRA[reg].includes(f.properties.shortName))) } catch (e) {} }
   D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[0],
     d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
   const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
@@ -102,11 +104,17 @@ Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/sm
     for (const r of rows) { if (r.t % HR || r.TA == null || r.RH == null) continue; (H[r.t] ??= {})[s.id] = {z: s.z, T: r.TA - 273.15, RH: r.RH * 100} } }
   D.obs = H; D.hs = HS };
 /* GeoSphere TAWES stations not in the avalanche-service feed (Weyer), shown for comparison */
-Y.TAWES = [{id: '11341', name: 'Weyer (TAWES)'}];
+Y.TAWES = [{id: '11341', name: 'Weyer (TAWES)'}, {id: '11170', name: 'Lunz', lawis: 'LUNZ1'}, {id: '11071', name: 'Waidhofen/Ybbs', lawis: 'WAID1'}];
 Y.loadTawes = async () => { const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?station_ids=${Y.TAWES.map(s => s.id).join(',')}&parameters=TL,RF,SCHNEE`, 2, {timeout: 15000});
   const meta = await Y.getJSON('https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min/metadata', 2, {timeout: 15000, cache: 'tawesmeta', maxAge: 86400 * 7});
+  // 10-minute history of the last 14 h: hourly values for the correction (Lunz) and the comparison stations
+  try { const enc = d => d.toISOString().slice(0, 16), h = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/station/historical/tawes-v1-10min?station_ids=${Y.TAWES.map(s => s.id).join(',')}&parameters=TL,RF&start=${enc(new Date(Date.now() - 14 * 3600e3))}&end=${enc(new Date())}`, 2, {timeout: 20000});
+    const ts = h.timestamps.map(x => Date.parse(x) / 1000); D.tawesHist = {};
+    for (const f of h.features) { const id = String(f.properties.station), P = f.properties.parameters, o = D.tawesHist[id] = {};
+      ts.forEach((t, i) => { if (t % 3600 === 0 && P.TL.data[i] != null && P.RF.data[i] != null) o[t] = {T: P.TL.data[i], RH: P.RF.data[i]} }) } } catch (e) { D.tawesHist = null }
   D.tawes = j.features.map(f => { const id = String(f.properties.station), m = meta.stations.find(x => String(x.id) === id), P = f.properties.parameters, v = k => P[k]?.data?.[0];
-    return {id: 'T' + id, name: (Y.TAWES.find(x => x.id === id) || {}).name || m?.name, lat: m?.lat, lon: m?.lon, z: m?.altitude, tawes: true,
+    const cfg = Y.TAWES.find(x => x.id === id) || {};
+    return {id: 'T' + id, lawis: cfg.lawis, name: cfg.name || m?.name, lat: m?.lat, lon: m?.lon, z: m?.altitude, tawes: true,
       d: m ? Math.hypot((m.lat - Y.LAT) * 111, (m.lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180)) : 99,
       p: {TA: v('TL') != null ? v('TL') + 273.15 : null, RH: v('RF') != null ? v('RF') / 100 : null, HS: v('SCHNEE') != null ? v('SCHNEE') / 100 : null, date: j.timestamps[0]}} }) };
 /* your Ecowitt stations: current values and the last ~14 h (keys stay in this browser) */
@@ -122,9 +130,37 @@ Y.loadEco = async () => { const list = Y.store.get('ecowitt', []), enc = encodeU
       else out.histErr = j.msg || 'no history' }
     catch (err) { out.histErr = err.message }
     return out })) };
+/* Weather Underground: only the stations you picked (list 'wusel'); needs your own WU API key, kept in this browser */
+const wuKey = () => Y.store.get('wukey', ''), enc = encodeURIComponent;
+Y.findWU = async () => { const key = wuKey(); if (!key) throw new Error('no WU key saved');
+  const near = await Y.getJSON(`https://api.weather.com/v3/location/near?geocode=${Y.LAT},${Y.LON}&product=pws&format=json&apiKey=${enc(key)}`, 1, {timeout: 15000});
+  const L = near.location || {}, c = (L.stationId || []).map((id, i) => ({id, d: L.distanceKm?.[i], qc: L.qcStatus?.[i]})).filter(x => x.d <= 40);
+  return Promise.all(c.map(async x => { try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(x.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
+    const o = j.observations?.[0]; return {...x, name: o?.neighborhood, z: o?.metric?.elev, T: o?.metric?.temp, lat: o?.lat, lon: o?.lon} } catch (e) { return {...x, err: e.message} } })) };
+Y.loadWU = async () => { const key = wuKey(), sel = Y.store.get('wusel', []); D.wu = []; if (!key || !sel.length) return;
+  D.wu = await Promise.all(sel.map(async s => { const out = {...s, wu: true};
+    try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(s.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
+      const o = j.observations?.[0]; if (!o) return {...out, err: 'no data'}; Object.assign(out, {name: o.neighborhood || s.name || s.id, z: s.z ?? o.metric?.elev, T: o.metric?.temp, RH: o.humidity, t: o.epoch}) }
+    catch (e) { return {...out, err: e.message} }
+    try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/hourly/7day?stationId=${enc(s.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
+      out.hist = {}; for (const o of j.observations || []) { const hr = Math.round(o.epoch / 3600) * 3600; if (Math.abs(o.epoch - hr) <= 900 && o.metric?.tempAvg != null && o.humidityAvg != null) out.hist[hr] = {T: o.metric.tempAvg, RH: o.humidityAvg} } }
+    catch (e) { out.histErr = e.message }
+    return out })) };
+
 /* put Ecowitt history into the hourly observations used for the measured snowline and the correction */
-const mergeEco = () => { if (!D.obs) return; for (const t in D.obs) for (const k in D.obs[t]) if (k.startsWith('ECO')) delete D.obs[t][k];
-  if (!Y.S.useEco) return; for (const e of D.eco || []) { if (!e.hist || !(+e.alt > 0)) continue; for (const t in e.hist) (D.obs[t] ??= {})['ECO' + e.idx] = {z: +e.alt, ...e.hist[t]} } };
+const mergeEco = () => { if (!D.obs) return; for (const t in D.obs) for (const k in D.obs[t]) if (k.startsWith('ECO') || k.startsWith('WU:')) delete D.obs[t][k];
+  // Lunz from TAWES: same station, but updated every 10 minutes instead of about hourly
+  const lz = D.tawesHist?.['11170']; if (lz) for (const t in lz) if (D.obs[t]?.LUNZ1 || +t > Date.now() / 1000 - 3 * 3600) (D.obs[t] ??= {}).LUNZ1 = {z: 612, ...lz[t], src: 'TAWES'};
+  if (Y.S.useEco) for (const e of D.eco || []) { if (!e.hist || !(+e.alt > 0)) continue; for (const t in e.hist) (D.obs[t] ??= {})['ECO' + e.idx] = {z: +e.alt, pws: true, ...e.hist[t]} }
+  if (Y.S.useWU) for (const w of D.wu || []) { if (!w.hist || !(w.z > 0)) continue; for (const t in w.hist) (D.obs[t] ??= {})['WU:' + w.id] = {z: w.z, pws: true, ...w.hist[t]} } };
+/* quality control: plausible range, no spikes in time, and not absurdly far from the (uncorrected) models at that height.
+   Valley cold pools can be 5-8 K colder than the models, so the model check only removes clearly broken values. */
+Y.QC = {range: [-40, 40], spike: 6, model: 12, modelPWS: 9};
+Y.qcValue = (o, mT) => { if (o.T == null || o.RH == null || isNaN(o.T) || isNaN(o.RH)) return 'missing';
+  if (o.T < Y.QC.range[0] || o.T > Y.QC.range[1]) return `temperature ${o.T.toFixed(1)} °C out of range`;
+  if (o.RH < 5 || o.RH > 105) return `humidity ${Math.round(o.RH)} % out of range`;
+  if (mT != null && Math.abs(o.T - mT) > (o.pws ? Y.QC.modelPWS : Y.QC.model)) return `${o.T.toFixed(1)} °C is ${Math.abs(o.T - mT).toFixed(0)} K away from the models`;
+  return null };
 
 /* MOSMIX copy written by the GitHub job to the 'archive' branch */
 Y.loadMos = async () => { const h = location.hostname, m = h.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/').filter(Boolean)[0];
@@ -138,9 +174,22 @@ Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub
 /* main computation */
 Y.compute = () => {
   mergeEco(); const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length, Q = S.q || 0.5;
-  const res = Y.MODELS.map(m => { const get = n => h[n + '_' + m.id]; const prof = T.map((t, i) => (t - now) / 3600 > m.maxLead ? null : Y.profileFrom(get, i, Y.ELEV));
+  const profs = Y.MODELS.map(m => { const get = n => h[n + '_' + m.id]; return T.map((t, i) => (t - now) / 3600 > m.maxLead ? null : Y.profileFrom(get, i, Y.ELEV)) });
+  Y.rawT = (i, z) => Y.median(profs.map(p => p[i] ? Y.interpAt(p[i], z).T : null));
+  // quality control of all hourly observations
+  const obsQ = {}, qc = D.qc = {}; const idxOf = {}; T.forEach((t, i) => idxOf[t] = i);
+  for (const t in D.obs || {}) { const i = idxOf[t]; for (const id in D.obs[t]) { const o = D.obs[t][id];
+    let why = Y.qcValue(o, i != null ? Y.rawT(i, o.z) : null);
+    if (!why) { const a = D.obs[+t - HR]?.[id], b = D.obs[+t + HR]?.[id]; if (a && b && Math.abs(o.T - (a.T + b.T) / 2) > Y.QC.spike && Math.abs(a.T - b.T) < Y.QC.spike / 2) why = 'sudden jump' }
+    const q = qc[id] ??= {ok: 0, bad: 0, why: null}; if (why) { q.bad++; q.why = why } else { q.ok++; (obsQ[t] ??= {})[id] = o } } }
+  // a sensor that failed more than 20 % of its values in the last 24 h is not trusted at all
+  const since = now - 24 * HR, cnt = {};
+  for (const t in D.obs || {}) if (+t >= since) for (const id in D.obs[t]) { const c = cnt[id] ??= {n: 0, ok: 0}; c.n++; if (obsQ[t]?.[id]) c.ok++ }
+  for (const id in cnt) { const c = cnt[id]; if (c.n >= 6 && c.ok / c.n < 0.8) { qc[id].station = `unreliable sensor: ${Math.round(100 - 100 * c.ok / c.n)} % of values faulty in the last 24 h`; for (const t in obsQ) delete obsQ[t][id] } }
+  D.obsQ = obsQ;
+  const res = Y.MODELS.map((m, mi) => { const get = n => h[n + '_' + m.id]; const prof = profs[mi];
     // model minus measured temperature at each station height, per hour
-    const diffs = T.map((t, i) => { if (t > now || !prof[i]) return null; const ob = D.obs?.[t]; if (!ob) return null;
+    const diffs = T.map((t, i) => { if (t > now || !prof[i]) return null; const ob = obsQ[t]; if (!ob) return null;
       return Object.entries(ob).map(([id, o]) => ({id, z: o.z, d: Y.interpAt(prof[i], o.z).T - o.T})) });
     // melting cooling: 0.46 K per mm of precipitation (600 m layer), removed by wind on a time scale of 15 km / wind at 850 hPa
     let C = 0; const cool = T.map((t, i) => { const pr = get('precipitation')?.[i] ?? 0, U = Math.max(1, get('wind_speed_850hPa')?.[i] ?? 5), tau = Math.max(0.3, Math.min(10, 15000 / (U * 3600)));
@@ -171,7 +220,7 @@ Y.compute = () => {
     const P = new Float32Array(nZ), TT = new Float32Array(nZ), RR = new Float32Array(nZ);
     for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])); RR[k] = Y.median(act.map(m => m.cols[i].RH[k])) } Pm.push(P); Tm.push(TT); Rm.push(RR) }
   // measured snowline: p(snow) from station T and RH, crossing 50 %
-  const obs = T.map(t => { const ob = D.obs?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
+  const obs = T.map(t => { const ob = D.obsQ?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
     const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < Q) return {z: pts.at(-1).z, above: true};
     for (let k = pts.length - 2; k >= 0; k--) if (p[k] < Q) return {z: pts[k].z + (Q - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
     return {z: pts[0].z, below: true} });

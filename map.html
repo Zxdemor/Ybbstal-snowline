@@ -78,7 +78,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=5"></script>
+<script src="core.js?v=7"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -158,7 +158,7 @@ function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs
  let s='';for(const key of ['A','B']){const L=G.sec[key],pl=L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ');s+=`<polyline points="${pl}" fill="none" stroke="#fff" stroke-width="4" opacity=".7"/><polyline points="${pl}" fill="none" stroke="#1b242c" stroke-width="1.6" stroke-dasharray="6 4"/>`;
   const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(L.pts.at(-1)[0],L.pts.at(-1)[1]);for(const [x,y,l] of [[x0,y0,key],[x1,y1,key+'′']])s+=`<text x="${x+4}" y="${y-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${l}</text>`}
  for(const [n,la,lo] of towns){const [x,y]=px(la,lo);s+=`<circle cx="${x}" cy="${y}" r="${fs(3.5)}" fill="#1b242c" stroke="#fff" stroke-width="1.5"/><text x="${x+6*k}" y="${y+4*k}" font-size="${fs(13)}" font-weight="600" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(n)}</text>`}
- for(const st of [...(D.st||[]),...(D.tawes||[])]){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
+ for(const st of [...(D.st||[]),...(D.tawes||[]).filter(t=>!t.lawis)]){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
   s+=`<rect x="${x-3}" y="${y-3}" width="6" height="6" fill="#fff" stroke="#1b242c"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6}" y="${y+4}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${T.toFixed(1)}°</text>`}
  $('ov').innerHTML=s}
 $('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
@@ -205,7 +205,7 @@ function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawS
 async function init(){try{
  const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
  status('Loading forecast grid, nowcast and stations…');
- const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadTawes().catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
  Y.compute();setSlider();drawOverlay();drawMap();
  const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
  status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);
