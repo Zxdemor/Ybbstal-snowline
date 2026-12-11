@@ -140,10 +140,10 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     </form>
     <ul class="eco" id="ecoList"></ul>
     <h2 style="margin-top:22px">Weather Underground</h2>
-    <p class="note">Pick the personal weather stations you trust, ideally in the Ybbstal and its side valleys, or on exposed hilltops. Their own height values are often wrong, so the list also shows the terrain height at their coordinates (red: more than 50 m apart); the height in the last column is the one used, and you can type in the right one if you know it. Needs your own WU API key (free once your station sends data to WU: wunderground.com → My Profile → API Keys). Key and choice are saved only in this browser.</p>
+    <p class="note">Pick the personal weather stations you trust, ideally in the Ybbstal and its side valleys, or on exposed hilltops. The search looks around Hollenstein, Opponitz, St. Georgen, Göstling and Lunz; a station that still doesn't appear can be looked up by its ID (shown on wunderground.com's station page, e.g. IGSTLI2). Their own height values are often wrong, so the list also shows the terrain height at their coordinates (red: more than 50 m apart); the height in the last column is the one used, and you can type in the right one if you know it. Needs your own WU API key (free once your station sends data to WU: wunderground.com → My Profile → API Keys). Key and choice are saved only in this browser.</p>
     <form id="wuForm" style="display:flex;gap:8px;flex-wrap:wrap"><input id="wuKey" type="password" autocomplete="off" placeholder="WU API key" style="flex:1 1 220px"><button type="submit">Save</button><button type="button" id="wuDel">Remove</button></form>
     <p class="note" id="wuNote"></p>
-    <button type="button" id="wuFind">Find stations near Hollenstein</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="wuFind">Find stations in the Ybbstal</button><input id="wuId" placeholder="or a station ID, e.g. IGSTLI2" style="flex:1 1 180px"><button type="button" id="wuAdd">Look up</button></div>
     <div class="scroll" id="wuCand" style="margin-top:10px"></div>
     <ul class="eco" id="wuList"></ul>
   </div>
@@ -156,7 +156,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=8"></script>
+<script src="core.js?v=9"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to index.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -371,11 +371,13 @@ let wusel=Y.store.get('wusel',[]);
 function renderWuList(){$('wuList').innerHTML=wusel.map((w,i)=>`<li>${esc(w.name||w.id)} · ${esc(w.id)} · ${w.z!=null?Math.round(w.z)+' m':'height unknown'} <button data-w="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">No WU stations chosen.</li>'}
 $('wuForm').addEventListener('submit',e=>{e.preventDefault();const k=$('wuKey').value.trim();if(!k)return;Y.store.set('wukey',k);$('wuKey').value='';$('wuNote').textContent='Key saved. Now find and pick stations.'});
 $('wuDel').addEventListener('click',()=>{Y.store.set('wukey','');D.wu=[];$('wuNote').textContent='No WU key saved.';if(D.det)renderAll()});
-$('wuFind').addEventListener('click',async()=>{$('wuCand').innerHTML='<p class="note">Searching…</p>';try{const c=(await Y.findWU()).sort((a,b)=>a.d-b.d);
+const showWU=async get=>{$('wuCand').innerHTML='<p class="note">Searching…</p>';try{const c=(await get()).sort((a,b)=>(a.d??99)-(b.d??99));
  $('wuCand').innerHTML=c.length?`<table><thead><tr><th>Use</th><th>Station</th><th>km</th><th>Reported m</th><th>Terrain m</th><th>Use height m</th><th>Temp</th></tr></thead><tbody>${c.map((x,i)=>{const prev=wusel.find(w=>w.id===x.id),zt=x.zt!=null?Math.round(x.zt):null,zr=x.zr!=null?Math.round(x.zr):null,off=zt!=null&&zr!=null&&Math.abs(zt-zr)>50;
   return `<tr><td><input type="checkbox" data-c="${i}" ${prev?'checked':''} style="min-height:auto"></td><td>${esc(x.name||'')} <span class="sub">${esc(x.id)}</span>${x.qc===-1?' <span class="fz">WU flags it as faulty</span>':''}${x.err?' <span class="fz">'+esc(x.err)+'</span>':''}</td><td>${x.d?.toFixed(1)??''}</td><td${off?' class="fz" title="More than 50 m from the terrain at its coordinates"':''}>${zr??'?'}</td><td>${zt??'?'}</td><td><input type="number" data-z="${i}" value="${prev?.z??zt??zr??''}" style="width:6em;min-height:36px;padding:4px 8px"></td><td>${x.T!=null?x.T.toFixed(1)+' °C':'–'}</td></tr>`}).join('')}</tbody></table><button type="button" id="wuSave" style="margin-top:8px">Use the ticked stations</button>`:'<p class="note">No stations found.</p>';
  const btn=$('wuSave');if(btn)btn.onclick=async()=>{wusel=[...$('wuCand').querySelectorAll('input[data-c]')].filter(x=>x.checked).map(x=>{const i=+x.dataset.c,v=c[i],z=parseFloat($('wuCand').querySelector(`input[data-z="${i}"]`).value);return {id:v.id,name:v.name,z:isFinite(z)?z:(v.zt??v.zr)}});Y.store.set('wusel',wusel);renderWuList();$('wuCand').innerHTML='';await Y.loadWU();if(D.det)renderAll()}}
- catch(x){$('wuCand').innerHTML=`<p class="fz">${esc(x.message)}</p>`}});
+ catch(x){$('wuCand').innerHTML=`<p class="fz">${esc(x.message)}</p>`}};
+$('wuFind').addEventListener('click',()=>showWU(Y.findWU));
+$('wuAdd').addEventListener('click',()=>{const ids=$('wuId').value.split(/[\s,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);if(ids.length)showWU(()=>Y.wuDetails(ids.map(id=>({id}))))});
 $('wuList').addEventListener('click',async e=>{const i=e.target.dataset?.w;if(i==null)return;wusel.splice(+i,1);Y.store.set('wusel',wusel);renderWuList();await Y.loadWU();if(D.det)renderAll()});
 renderWuList();
 renderEcoList();loadAll();setInterval(()=>{if(document.visibilityState==='visible')loadAll()},30*60*1000);

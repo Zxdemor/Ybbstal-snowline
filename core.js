@@ -15,6 +15,7 @@ Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
 Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'PALF2'];
 Y.EXTRA = {stm: ['PALF2']}; // stations from other provinces' avalanche services
 Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2', 'PALF2'];
+Y.HIDE = ['LABE2']; // Lackenhof Bergstation: no humidity, temperature does not fit its neighbours
 Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
 
 /* settings shared by both pages */
@@ -107,6 +108,7 @@ Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', '
   D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, {cache: 'det', maxAge: 900})).hourly };
 Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson', 2, {timeout: 15000});
   for (const reg in Y.EXTRA) { try { const g2 = await Y.getJSON(`https://lawinen.at/smet/${reg}/stations_${reg}.geojson`, 2, {timeout: 15000}); gj.features.push(...g2.features.filter(f => Y.EXTRA[reg].includes(f.properties.shortName))) } catch (e) {} }
+  gj.features = gj.features.filter(f => !Y.HIDE.includes(f.properties.shortName));
   D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[0],
     d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
   const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
@@ -147,10 +149,16 @@ Y.loadEco = async () => { const list = Y.store.get('ecowitt', []), enc = encodeU
 /* Weather Underground: only the stations you picked (list 'wusel'); needs your own WU API key, kept in this browser */
 const wuKey = () => Y.store.get('wukey', ''), enc = encodeURIComponent;
 Y.findWU = async () => { const key = wuKey(); if (!key) throw new Error('no WU key saved');
-  const near = await Y.getJSON(`https://api.weather.com/v3/location/near?geocode=${Y.LAT},${Y.LON}&product=pws&format=json&apiKey=${enc(key)}`, 1, {timeout: 15000});
-  const L = near.location || {}, c = (L.stationId || []).map((id, i) => ({id, d: L.distanceKm?.[i], qc: L.qcStatus?.[i]})).filter(x => x.d <= 40);
+  // WU returns only the nearest few stations per point, so search around several places along the valley
+  const pts = [[Y.LAT, Y.LON], [47.882, 14.817], [47.840, 14.860], [47.806, 14.935], [47.861, 15.030]], seen = new Map();
+  for (const [la, lo] of pts) { try { const near = await Y.getJSON(`https://api.weather.com/v3/location/near?geocode=${la},${lo}&product=pws&format=json&apiKey=${enc(key)}`, 1, {timeout: 15000});
+    const L = near.location || {}; (L.stationId || []).forEach((id, i) => { if (!seen.has(id)) seen.set(id, {id, qc: L.qcStatus?.[i]}) }) } catch (e) { if (!seen.size && la === Y.LAT) throw e } }
+  return Y.wuDetails([...seen.values()]) };
+/* current reading, coordinates and terrain height for a list of WU stations */
+Y.wuDetails = async c => { const key = wuKey();
   const out = await Promise.all(c.map(async x => { try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(x.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
-    const o = j.observations?.[0]; return {...x, name: o?.neighborhood, zr: o?.metric?.elev, T: o?.metric?.temp, lat: o?.lat, lon: o?.lon} } catch (e) { return {...x, err: e.message} } }));
+    const o = j.observations?.[0]; if (!o) return {...x, err: 'no current data'};
+    return {...x, name: o.neighborhood, zr: o.metric?.elev, T: o.metric?.temp, lat: o.lat, lon: o.lon, d: Math.hypot((o.lat - Y.LAT) * 111, (o.lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} } catch (e) { return {...x, err: e.message} } }));
   // terrain height at the reported coordinates: the stations' own height values are often wrong
   const wc = out.filter(x => x.lat != null && x.lon != null);
   if (wc.length) try { const e = await Y.getJSON(`https://api.open-meteo.com/v1/elevation?latitude=${wc.map(x => x.lat).join(',')}&longitude=${wc.map(x => x.lon).join(',')}`, 2, {timeout: 15000}); wc.forEach((x, i) => x.zt = e.elevation?.[i]) } catch (e) {}
