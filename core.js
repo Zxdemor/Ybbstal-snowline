@@ -55,6 +55,19 @@ Y.loadSmet = async url => { const r = await fetch(url, {signal: AbortSignal.time
     const p = l.split(/\s+/); const o = {t: Date.parse(p[0]) / 1000}; f.forEach((k, i) => { if (i) { const v = +p[i]; o[k] = (v === nod || isNaN(v)) ? null : v } }); rows.push(o) }
   return rows };
 
+/* snow depth glitches: drop-outs to zero, spikes and failure bursts (median over +-3 h, needs values on both sides);
+   at the end of the series only drop-outs are removed, so real heavy snowfall is never cut off */
+Y.cleanHS = sr => { const n = sr.length, v = sr.map(x => x[1]), keep = new Array(n).fill(true), W = 18;
+  for (let i = 0; i < n; i++) { const L = [], R = []; for (let j = Math.max(0, i - W); j < i; j++) L.push(v[j]); for (let j = i + 1; j <= Math.min(n - 1, i + W); j++) R.push(v[j]);
+    const w = [...L, ...R].sort((a, b) => a - b); if (w.length < 4) continue; const med = w[w.length >> 1];
+    if (v[i] <= 0.02 && med > 0.1) { keep[i] = false; continue }                       // drop-out to zero
+    if (med > 0.1 && v[i] < 0.5 * med) { keep[i] = false; continue }                    // sudden loss of half the snow and back
+    // spike: far from both the hour before and the hour after, while those two agree (a real rise or fall has them differ)
+    const l = L.slice(-6).sort((a, b) => a - b), r = R.slice(0, 6).sort((a, b) => a - b);
+    if (l.length >= 3 && r.length >= 3) { const lm = l[l.length >> 1], rm = r[r.length >> 1];
+      if (Math.abs(lm - rm) < 0.06 && Math.abs(v[i] - lm) > 0.08 && Math.abs(v[i] - rm) > 0.08) keep[i] = false } }
+  return sr.filter((x, i) => keep[i] && x[1] >= 0) };
+
 /* physics */
 Y.esat = T => 6.112 * Math.exp(17.67 * T / (T + 243.5));
 Y.pOfZ = z => 1013.25 * Math.pow(1 - 2.25577e-5 * z, 5.25588);
@@ -98,11 +111,12 @@ Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/sm
     d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
   const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
   const ser = await Promise.all(sel.map(s => Y.loadSmet(s.url).then(r => [s, r]).catch(() => [s, []])));
-  const H = {}, HS = {};
-  for (const [s, rows] of ser) { HS[s.id] = rows.filter(r => r.HS != null).map(r => [r.t, r.HS]);
+  const H = {}, HS = {}, HS24 = {};
+  for (const [s, rows] of ser) { HS[s.id] = Y.cleanHS(rows.filter(r => r.HS != null && !(r.TA != null && r.TA < 238)).map(r => [r.t, r.HS])); // HS at times of the -40 °C sensor faults is not trusted either
+    const sr = HS[s.id]; if (sr.length) { const last = sr.at(-1), old = sr.find(x => x[0] >= last[0] - 24 * HR); if (old && last[0] - old[0] > 20 * HR) HS24[s.id] = {hs: last[1], d: last[1] - old[1], t: last[0]} }
     if (!Y.CORR.includes(s.id)) continue;
     for (const r of rows) { if (r.t % HR || r.TA == null || r.RH == null) continue; (H[r.t] ??= {})[s.id] = {z: s.z, T: r.TA - 273.15, RH: r.RH * 100} } }
-  D.obs = H; D.hs = HS };
+  D.obs = H; D.hs = HS; D.hs24 = HS24 };
 /* GeoSphere TAWES stations not in the avalanche-service feed (Weyer), shown for comparison */
 Y.TAWES = [{id: '11341', name: 'Weyer (TAWES)'}, {id: '11170', name: 'Lunz', lawis: 'LUNZ1'}, {id: '11071', name: 'Waidhofen/Ybbs', lawis: 'WAID1'}];
 Y.loadTawes = async () => { const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?station_ids=${Y.TAWES.map(s => s.id).join(',')}&parameters=TL,RF,SCHNEE`, 2, {timeout: 15000});
@@ -135,8 +149,12 @@ const wuKey = () => Y.store.get('wukey', ''), enc = encodeURIComponent;
 Y.findWU = async () => { const key = wuKey(); if (!key) throw new Error('no WU key saved');
   const near = await Y.getJSON(`https://api.weather.com/v3/location/near?geocode=${Y.LAT},${Y.LON}&product=pws&format=json&apiKey=${enc(key)}`, 1, {timeout: 15000});
   const L = near.location || {}, c = (L.stationId || []).map((id, i) => ({id, d: L.distanceKm?.[i], qc: L.qcStatus?.[i]})).filter(x => x.d <= 40);
-  return Promise.all(c.map(async x => { try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(x.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
-    const o = j.observations?.[0]; return {...x, name: o?.neighborhood, z: o?.metric?.elev, T: o?.metric?.temp, lat: o?.lat, lon: o?.lon} } catch (e) { return {...x, err: e.message} } })) };
+  const out = await Promise.all(c.map(async x => { try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(x.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
+    const o = j.observations?.[0]; return {...x, name: o?.neighborhood, zr: o?.metric?.elev, T: o?.metric?.temp, lat: o?.lat, lon: o?.lon} } catch (e) { return {...x, err: e.message} } }));
+  // terrain height at the reported coordinates: the stations' own height values are often wrong
+  const wc = out.filter(x => x.lat != null && x.lon != null);
+  if (wc.length) try { const e = await Y.getJSON(`https://api.open-meteo.com/v1/elevation?latitude=${wc.map(x => x.lat).join(',')}&longitude=${wc.map(x => x.lon).join(',')}`, 2, {timeout: 15000}); wc.forEach((x, i) => x.zt = e.elevation?.[i]) } catch (e) {}
+  return out };
 Y.loadWU = async () => { const key = wuKey(), sel = Y.store.get('wusel', []); D.wu = []; if (!key || !sel.length) return;
   D.wu = await Promise.all(sel.map(async s => { const out = {...s, wu: true};
     try { const j = await Y.getJSON(`https://api.weather.com/v2/pws/observations/current?stationId=${enc(s.id)}&format=json&units=m&apiKey=${enc(key)}`, 1, {timeout: 15000});
