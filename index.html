@@ -19,7 +19,7 @@
 --m1:light-dark(#257de0,#338ced);--m2:light-dark(#f47230,#e76624);--m3:light-dark(#00b894,#00a888);--m4:light-dark(#f2a600,#d28e05);--m5:light-dark(#ee7fac,#e24d8b);
 --rain:light-dark(#1b64be,#519ced);--mix:light-dark(#6a4ce2,#9887ef);--snow:light-dark(#00a3c4,#4cc9e6);--warn:#dc3c3d}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(22px,3.5vw,44px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}.alt{background:var(--panel)}
 h1{font-size:clamp(30px,4.6vw,46px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
@@ -39,7 +39,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;margin-top:22px}.kpi{border-top:1px solid #4a5d6b;padding-top:10px}.kpi b{display:block;font-size:clamp(26px,3.4vw,36px);line-height:1.1}.kpi span{font-size:13px;color:#a9bac6}
 .status{font-size:13px;color:#a9bac6;margin-top:16px}.status.err{color:#ffb4a8}</style>
 <header class="band top"><div class="wrap">
-  <nav class="nav"><b>Snowline forecast</b><a href="map.html">Snow map &amp; cross-sections</a></nav>
+  <nav class="nav"><b>Snowline forecast</b><a href="map.html">Snow map &amp; cross-sections</a><a href="#obs-sec">Report what you see ↓</a></nav>
   <h1>Snowline above Hollenstein an der Ybbs</h1>
   <p class="sub" id="subline">Loading forecasts from five weather models, the nowcast and the stations around the valley…</p>
   <div class="kpis">
@@ -54,55 +54,10 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 <style>.nc{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:10px}.nc div{background:var(--panel);border-radius:6px;padding:8px 4px 6px;text-align:center;font-size:12px;line-height:1.3;position:relative;overflow:hidden}
 .nc b{display:block;font-size:14px}.nc .bar{position:absolute;left:0;right:0;bottom:0;opacity:.9}.nc .lab{position:relative}
 @media(max-width:700px){.nc{grid-template-columns:repeat(6,minmax(0,1fr))}}</style>
-<section class="band alt" id="nc-sec"><div class="wrap">
+<section class="band" id="nc-sec"><div class="wrap">
   <h2>Next 3 hours in the village</h2>
   <p class="sub" id="ncsub">GeoSphere INCA nowcast (1 km, every 15 minutes): precipitation, temperature and humidity at Hollenstein. Type from the INCA analysis, with the snow chance from temperature and humidity below it.</p>
   <div class="nc" id="nc"></div>
-</div></section>
-
-<style>.obs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px}.q{margin:0 0 4px;font-size:13px;color:var(--ink2)}
-.chips{display:flex;flex-wrap:wrap;gap:6px}.chips input{position:absolute;opacity:0;width:1px;height:1px}.chips label{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--rule);border-radius:22px;cursor:pointer;font-size:15px;background:var(--bg)}
-.chips input:checked+label{background:var(--ink);color:var(--bg);border-color:var(--ink)}.chips input:focus-visible+label{outline:2px solid var(--m1);outline-offset:2px}
-.obslog{font-size:14px;margin:10px 0 0;padding:0;list-style:none}.obslog li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--rule)}.obslog button{min-height:32px;padding:4px 10px;font-size:13px}
-.saved{color:var(--m3);font-weight:600;font-size:14px;margin-left:10px}</style>
-<section class="band" id="obs-sec"><div class="wrap">
-  <h2>Report what you see</h2>
-  <p class="sub">Your reports are the ground truth for calibrating the snowline later. Two taps are enough; everything marked optional helps but can be skipped. Saved in this browser; export them now and then (below) and upload the file to the repository as <b>data/observations.csv</b>.</p>
-  <form id="obsForm" class="obs">
-    <div>
-      <p class="q">Falling right now</p>
-      <div class="chips" role="radiogroup" aria-label="Falling right now">
-        <input type="radio" name="now" id="n0" value="none"><label for="n0">Nothing</label>
-        <input type="radio" name="now" id="n1" value="rain"><label for="n1">Rain</label>
-        <input type="radio" name="now" id="n2" value="mixed"><label for="n2">Rain and snow</label>
-        <input type="radio" name="now" id="n3" value="snow"><label for="n3">Snow</label>
-        <input type="radio" name="now" id="n4" value="freezing_rain"><label for="n4">Freezing rain</label>
-      </div>
-      <div id="intBox" hidden><p class="q" style="margin-top:10px">How heavy (optional)</p>
-      <div class="chips"><input type="radio" name="int" id="i1" value="light"><label for="i1">Light</label><input type="radio" name="int" id="i2" value="moderate"><label for="i2">Moderate</label><input type="radio" name="int" id="i3" value="heavy"><label for="i3">Heavy</label></div></div>
-    </div>
-    <div>
-      <p class="q">Snow on the ground here</p>
-      <div class="chips" role="radiogroup" aria-label="Snow on the ground">
-        <input type="radio" name="ground" id="g0" value="none"><label for="g0">No</label>
-        <input type="radio" name="ground" id="g1" value="patchy"><label for="g1">Patchy</label>
-        <input type="radio" name="ground" id="g2" value="closed"><label for="g2">Yes, closed cover</label>
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
-        <div class="field" style="margin:0"><label for="oDepth">Depth here, cm (optional)</label><input id="oDepth" type="number" min="0" max="400" style="width:9em"></div>
-        <div class="field" style="margin:0"><label for="oSlope">Snow on the slopes down to about m (optional)</label><input id="oSlope" type="number" min="300" max="2500" step="10" style="width:9em"></div>
-      </div>
-    </div>
-    <div>
-      <div class="field"><label for="oPlace">Where</label><select id="oPlace"><option value="village">Hollenstein village · 460 m</option><option value="other">Somewhere else…</option></select></div>
-      <div id="otherBox" hidden style="display:flex;gap:10px;flex-wrap:wrap"><div class="field" style="margin:0"><label for="oName">Place</label><input id="oName" style="width:11em"></div><div class="field" style="margin:0"><label for="oZ">Height m</label><input id="oZ" type="number" min="200" max="2500" style="width:7em"></div></div>
-      <div class="field"><label for="oTime">When</label><input id="oTime" type="datetime-local"></div>
-      <button type="submit">Save report</button><span class="saved" id="oSaved"></span>
-      <p class="q" id="oErr" style="color:var(--warn)"></p>
-    </div>
-  </form>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;align-items:center"><b id="oCount" style="font-size:14px"></b><button type="button" id="oExport">Download as CSV</button><button type="button" id="oCopy">Copy as CSV</button><label class="note" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span style="text-decoration:underline">Import a CSV</span><input type="file" id="oImport" accept=".csv,text/csv" style="display:none"></label></div>
-  <ul class="obslog" id="oLog"></ul>
 </div></section>
 
 <style>#main{min-height:440px}#prec{min-height:140px}</style>
@@ -160,8 +115,54 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
   <div class="scroll"><table id="tblEns"><thead><tr><th>Day</th><th>Snowline</th><th style="text-align:left">400 ——— 2000 m</th><th>Precip</th><th>Range</th><th>≥1 cm snow in Hollenstein</th></tr></thead><tbody></tbody></table></div>
 </div></section>
 
+<style>.obs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px}.q{margin:0 0 4px;font-size:13px;color:var(--ink2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips input{position:absolute;opacity:0;width:1px;height:1px}.chips label{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--rule);border-radius:22px;cursor:pointer;font-size:15px;background:var(--bg)}
+.chips input:checked+label{background:var(--ink);color:var(--bg);border-color:var(--ink)}.chips input:focus-visible+label{outline:2px solid var(--m1);outline-offset:2px}
+.obslog{font-size:14px;margin:10px 0 0;padding:0;list-style:none}.obslog li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--rule)}.obslog button{min-height:32px;padding:4px 10px;font-size:13px}
+.saved{color:var(--m3);font-weight:600;font-size:14px;margin-left:10px}</style>
+<section class="band alt" id="obs-sec"><div class="wrap">
+  <h2>Report what you see</h2>
+  <p class="sub">Your reports are the ground truth for calibrating the snowline later. Two taps are enough; everything marked optional helps but can be skipped. Saved in this browser; export them now and then (below) and upload the file to the repository as <b>data/observations.csv</b>.</p>
+  <form id="obsForm" class="obs">
+    <div>
+      <p class="q">Falling right now</p>
+      <div class="chips" role="radiogroup" aria-label="Falling right now">
+        <input type="radio" name="now" id="n0" value="none"><label for="n0">Nothing</label>
+        <input type="radio" name="now" id="n1" value="rain"><label for="n1">Rain</label>
+        <input type="radio" name="now" id="n2" value="mixed"><label for="n2">Rain and snow</label>
+        <input type="radio" name="now" id="n3" value="snow"><label for="n3">Snow</label>
+        <input type="radio" name="now" id="n4" value="freezing_rain"><label for="n4">Freezing rain</label>
+      </div>
+      <div id="intBox" hidden><p class="q" style="margin-top:10px">How heavy (optional)</p>
+      <div class="chips"><input type="radio" name="int" id="i1" value="light"><label for="i1">Light</label><input type="radio" name="int" id="i2" value="moderate"><label for="i2">Moderate</label><input type="radio" name="int" id="i3" value="heavy"><label for="i3">Heavy</label></div></div>
+    </div>
+    <div>
+      <p class="q">Snow on the ground here</p>
+      <div class="chips" role="radiogroup" aria-label="Snow on the ground">
+        <input type="radio" name="ground" id="g0" value="none"><label for="g0">No</label>
+        <input type="radio" name="ground" id="g1" value="patchy"><label for="g1">Patchy</label>
+        <input type="radio" name="ground" id="g2" value="closed"><label for="g2">Yes, closed cover</label>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+        <div class="field" style="margin:0"><label for="oDepth">Depth here, cm (optional)</label><input id="oDepth" type="number" min="0" max="400" style="width:9em"></div>
+        <div class="field" style="margin:0"><label for="oSlope">Snow on the slopes down to about m (optional)</label><input id="oSlope" type="number" min="300" max="2500" step="10" style="width:9em"></div>
+      </div>
+    </div>
+    <div>
+      <div class="field"><label for="oPlace">Where</label><select id="oPlace"><option value="village">Hollenstein village · 460 m</option><option value="other">Somewhere else…</option></select></div>
+      <div id="otherBox" hidden style="display:flex;gap:10px;flex-wrap:wrap"><div class="field" style="margin:0"><label for="oName">Place</label><input id="oName" style="width:11em"></div><div class="field" style="margin:0"><label for="oZ">Height m</label><input id="oZ" type="number" min="200" max="2500" style="width:7em"></div></div>
+      <div class="field"><label for="oTime">When</label><input id="oTime" type="datetime-local"></div>
+      <button type="submit">Save report</button><span class="saved" id="oSaved"></span>
+      <p class="q" id="oErr" style="color:var(--warn)"></p>
+    </div>
+  </form>
+  <details id="oDetails" style="margin-top:18px"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px"><b id="oCount" style="font-size:15px"></b><span class="note">show, export, import</span></summary>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><button type="button" id="oExport">Download as CSV</button><button type="button" id="oCopy">Copy as CSV</button><label class="note" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span style="text-decoration:underline">Import a CSV</span><input type="file" id="oImport" accept=".csv,text/csv" style="display:none"></label><span class="note" id="oMsg"></span></div>
+  <ul class="obslog" id="oLog" style="max-height:360px;overflow-y:auto"></ul></details>
+</div></section>
+
 <style>.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}.field{display:grid;gap:4px;margin-bottom:12px}.field label{font-size:13px;color:var(--ink2)}.eco li{margin-bottom:6px}.note{font-size:13px;color:var(--ink2)}</style>
-<section class="band alt" id="settings-sec"><div class="wrap grid2">
+<section class="band" id="settings-sec"><div class="wrap grid2">
   <div>
     <h2>Settings</h2>
     <div class="field"><label for="q">Snowline means: lowest height where…</label><select id="q"><option value="0.5">snow and rain are equally likely (50 %)</option><option value="0.7">it is mostly snow (70 %, default)</option><option value="0.8">it is clearly snow (80 %)</option></select></div>
@@ -194,7 +195,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
   </div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band alt"><div class="wrap">
   <h2>How this works</h2>
   <p class="sub"><b>Models</b> (via Open-Meteo): GeoSphere C-LAEF 1 km (60 h), DWD ICON-D2 (48 h), ICON-EU (5 days), ECMWF IFS and AIFS (10 days). For each hour, temperature and humidity at the village (460 m) and on pressure levels up to 700 hPa give a profile. <b>Station correction:</b> each model's temperature error at Hollenstein, Lunz, Königsberg and Hochkar (not Waidhofen: its broad valley is not as cold as Hollenstein's) over the 6 hours before is worked out per station and interpolated by height, then subtracted; for the future it fades with a 12-hour half-life. Past hours are corrected only with what was known 1–6 hours before, so the past can be compared fairly with the measured snowline. <b>Melting cooling:</b> precipitation that melts cools the air below the 0 °C level by about 0.46 K per mm (a 600 m layer); wind at 850 hPa replaces that air on a time scale of 15 km ÷ wind speed, so the effect is strong when it is calm and weak when it is windy. The strength setting scales it, because the models already contain part of it; with the station correction on, only the cooling added since the correction window counts, since the stations already measured the rest. To be calibrated with the archive. <b>Snow or rain</b> at a height: p(snow) = 1 / (1 + e^(−10.04 + 1.41·T + 0.09·RH)) (Jennings et al. 2018, Nature Communications 9:1148). The snowline is where p(snow) reaches the chosen threshold; fresh-snow amounts use p(snow) itself at each height. <b>Quality control:</b> every station value (hourly and current) is dropped if it is outside −40…40 °C or 5…105 % humidity, jumps by more than 6 K against the hours before and after, or is more than 12 K (personal stations: 9 K) away from the uncorrected models at that height. A station that failed more than 20 % of its values in the last 24 hours is left out completely until it recovers. The limits are wide on purpose: cold valley air can be 5–8 K colder than the models. Lunz and Waidhofen use GeoSphere's TAWES data, which updates every 10 minutes. <b>Measured snowline:</b> the stations form a vertical profile from about 460 to 1770 m even though they are up to about 20 km apart, so it assumes the air is similar across that area; the crossing usually falls between Hollenstein/your station and Königsberg, which are close together. A warm layer above sub-zero valley air is flagged as freezing-rain risk (⚠).</p>
   <p class="sub">Data: Open-Meteo.com (CC BY 4.0) with GeoSphere Austria, DWD and ECMWF; GeoSphere Data Hub INCA nowcast (CC BY 4.0); DWD MOSMIX (DWD open data); avalanche warning service / Hydrographischer Dienst Niederösterreich / GeoSphere via lawinen.at; webcams foto-webcam.eu. Experimental, not an official forecast.</p>
@@ -392,8 +393,8 @@ function resetObs(){$('obsForm').reset();$('intBox').hidden=true;$('oTime').valu
 function snapshot(t,z){const c=Y.C;if(!c)return {};let i=-1,bd=1e9;c.times.forEach((x,k)=>{const d=Math.abs(x-t);if(d<bd){bd=d;i=k}});if(i<0||bd>2*HR)return {};
  const ob=c.obs[i]||[...c.obs].reverse().find(o=>o),v=Math.abs(t-Date.now()/1000)<3600?villageObs():null,r=x=>x==null?'':Math.round(x);
  return {fc_snowline_m:r(c.cons[i]),fc_snow_chance:c.Pm[i]?Math.round(Y.atZ(c.Pm[i],z)*100):'',fc_precip_mm:c.prec[i]!=null?c.prec[i].toFixed(1):'',measured_snowline_m:ob&&!ob.below&&!ob.above?r(ob.z):ob?.below?'below '+r(ob.z):ob?.above?'above '+r(ob.z):'',village_T:v?v.T.toFixed(1):'',village_RH:v?Math.round(v.RH):''}}
-function renderObs(){$('oCount').textContent=obslog.length?`${obslog.length} report${obslog.length>1?'s':''} saved in this browser`:'No reports yet';
- $('oLog').innerHTML=[...obslog].reverse().slice(0,8).map(o=>`<li><span><b>${esc(o.time_local)}</b> · ${esc(o.place)} ${esc(o.height_m)} m · ${esc(lab[o.falling]||'')}${o.intensity?' ('+esc(o.intensity)+')':''} · ${esc(glab[o.ground]||'')}${o.depth_cm!==''?' '+esc(o.depth_cm)+' cm':''}${o.slope_snow_m!==''?' · slopes white down to '+esc(o.slope_snow_m)+' m':''}</span><button type="button" data-del="${esc(o.time_utc)}">Delete</button></li>`).join('')}
+function renderObs(){$('oCount').textContent=obslog.length?`Your reports: ${obslog.length} saved in this browser`:'No reports yet';
+ $('oLog').innerHTML=[...obslog].reverse().map(o=>`<li><span><b>${esc(o.time_local)}</b> · ${esc(o.place)} ${esc(o.height_m)} m · ${esc(lab[o.falling]||'')}${o.intensity?' ('+esc(o.intensity)+')':''} · ${esc(glab[o.ground]||'')}${o.depth_cm!==''?' '+esc(o.depth_cm)+' cm':''}${o.slope_snow_m!==''?' · slopes white down to '+esc(o.slope_snow_m)+' m':''}</span><button type="button" data-del="${esc(o.time_utc)}">Delete</button></li>`).join('')}
 const toCSV=()=>[FIELDS.join(','),...obslog.map(o=>FIELDS.map(f=>{const v=String(o[f]??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(','))].join('\n');
 $('obsForm').addEventListener('change',e=>{if(e.target.name==='now')$('intBox').hidden=['none'].includes(e.target.value);if(e.target.id==='oPlace')$('otherBox').hidden=e.target.value!=='other'});
 $('obsForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target),now=f.get('now'),ground=f.get('ground');$('oErr').textContent='';
@@ -407,12 +408,12 @@ $('obsForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormDa
  renderObs();resetObs();$('oSaved').textContent='Saved ✓';setTimeout(()=>$('oSaved').textContent='',3000)});
 $('oLog').addEventListener('click',e=>{const k=e.target.dataset?.del;if(!k)return;obslog=obslog.filter(o=>o.time_utc!==k);Y.store.set(OK,obslog);renderObs()});
 $('oExport').addEventListener('click',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([toCSV()],{type:'text/csv'}));a.download='observations.csv';document.body.appendChild(a);a.click();a.remove()});
-$('oCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(toCSV());$('oCount').textContent='Copied to the clipboard ✓'}catch(e){$('oCount').textContent='Copying is not allowed here; use Download.'}setTimeout(renderObs,2500)});
+$('oCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(toCSV());$('oMsg').textContent='Copied ✓'}catch(e){$('oMsg').textContent='Copying is not allowed here; use Download.'}setTimeout(()=>$('oMsg').textContent='',3000)});
 $('oImport').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;const txt=await file.text(),rows=[];let row=[],cur='',q=false;
  for(let i=0;i<txt.length;i++){const ch=txt[i];if(q){if(ch==='"'&&txt[i+1]==='"'){cur+='"';i++}else if(ch==='"')q=false;else cur+=ch}else if(ch==='"')q=true;else if(ch===','){row.push(cur);cur=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&txt[i+1]==='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}else cur+=ch}
  if(cur||row.length){row.push(cur);rows.push(row)}const head=rows.shift()||[];let n=0;
  for(const r of rows){if(r.length<3)continue;const o={};head.forEach((h,k)=>o[h.trim()]=r[k]??'');if(!o.time_utc)continue;if(!obslog.some(x=>x.time_utc===o.time_utc&&x.place===o.place)){obslog.push(o);n++}}
- obslog.sort((a,b)=>a.time_utc<b.time_utc?-1:1);Y.store.set(OK,obslog);renderObs();$('oCount').textContent=`Imported ${n} new report${n===1?'':'s'} ✓`;setTimeout(renderObs,3000);e.target.value=''});
+ obslog.sort((a,b)=>a.time_utc<b.time_utc?-1:1);Y.store.set(OK,obslog);renderObs();$('oMsg').textContent=`Imported ${n} new report${n===1?'':'s'} ✓`;setTimeout(()=>$('oMsg').textContent='',4000);e.target.value=''});
 resetObs();renderObs();
 
 function draw(){drawMain();drawPrec();drawTH();drawHs();drawProf();drawTprof()}
