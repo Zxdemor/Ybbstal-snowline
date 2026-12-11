@@ -54,10 +54,55 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 <style>.nc{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:10px}.nc div{background:var(--panel);border-radius:6px;padding:8px 4px 6px;text-align:center;font-size:12px;line-height:1.3;position:relative;overflow:hidden}
 .nc b{display:block;font-size:14px}.nc .bar{position:absolute;left:0;right:0;bottom:0;opacity:.9}.nc .lab{position:relative}
 @media(max-width:700px){.nc{grid-template-columns:repeat(6,minmax(0,1fr))}}</style>
-<section class="band" id="nc-sec"><div class="wrap">
+<section class="band alt" id="nc-sec"><div class="wrap">
   <h2>Next 3 hours in the village</h2>
   <p class="sub" id="ncsub">GeoSphere INCA nowcast (1 km, every 15 minutes): precipitation, temperature and humidity at Hollenstein. Type from the INCA analysis, with the snow chance from temperature and humidity below it.</p>
   <div class="nc" id="nc"></div>
+</div></section>
+
+<style>.obs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px}.q{margin:0 0 4px;font-size:13px;color:var(--ink2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips input{position:absolute;opacity:0;width:1px;height:1px}.chips label{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--rule);border-radius:22px;cursor:pointer;font-size:15px;background:var(--bg)}
+.chips input:checked+label{background:var(--ink);color:var(--bg);border-color:var(--ink)}.chips input:focus-visible+label{outline:2px solid var(--m1);outline-offset:2px}
+.obslog{font-size:14px;margin:10px 0 0;padding:0;list-style:none}.obslog li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--rule)}.obslog button{min-height:32px;padding:4px 10px;font-size:13px}
+.saved{color:var(--m3);font-weight:600;font-size:14px;margin-left:10px}</style>
+<section class="band" id="obs-sec"><div class="wrap">
+  <h2>Report what you see</h2>
+  <p class="sub">Your reports are the ground truth for calibrating the snowline later. Two taps are enough; everything marked optional helps but can be skipped. Saved in this browser; export them now and then (below) and upload the file to the repository as <b>data/observations.csv</b>.</p>
+  <form id="obsForm" class="obs">
+    <div>
+      <p class="q">Falling right now</p>
+      <div class="chips" role="radiogroup" aria-label="Falling right now">
+        <input type="radio" name="now" id="n0" value="none"><label for="n0">Nothing</label>
+        <input type="radio" name="now" id="n1" value="rain"><label for="n1">Rain</label>
+        <input type="radio" name="now" id="n2" value="mixed"><label for="n2">Rain and snow</label>
+        <input type="radio" name="now" id="n3" value="snow"><label for="n3">Snow</label>
+        <input type="radio" name="now" id="n4" value="freezing_rain"><label for="n4">Freezing rain</label>
+      </div>
+      <div id="intBox" hidden><p class="q" style="margin-top:10px">How heavy (optional)</p>
+      <div class="chips"><input type="radio" name="int" id="i1" value="light"><label for="i1">Light</label><input type="radio" name="int" id="i2" value="moderate"><label for="i2">Moderate</label><input type="radio" name="int" id="i3" value="heavy"><label for="i3">Heavy</label></div></div>
+    </div>
+    <div>
+      <p class="q">Snow on the ground here</p>
+      <div class="chips" role="radiogroup" aria-label="Snow on the ground">
+        <input type="radio" name="ground" id="g0" value="none"><label for="g0">No</label>
+        <input type="radio" name="ground" id="g1" value="patchy"><label for="g1">Patchy</label>
+        <input type="radio" name="ground" id="g2" value="closed"><label for="g2">Yes, closed cover</label>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+        <div class="field" style="margin:0"><label for="oDepth">Depth here, cm (optional)</label><input id="oDepth" type="number" min="0" max="400" style="width:9em"></div>
+        <div class="field" style="margin:0"><label for="oSlope">Snow on the slopes down to about m (optional)</label><input id="oSlope" type="number" min="300" max="2500" step="10" style="width:9em"></div>
+      </div>
+    </div>
+    <div>
+      <div class="field"><label for="oPlace">Where</label><select id="oPlace"><option value="village">Hollenstein village · 460 m</option><option value="other">Somewhere else…</option></select></div>
+      <div id="otherBox" hidden style="display:flex;gap:10px;flex-wrap:wrap"><div class="field" style="margin:0"><label for="oName">Place</label><input id="oName" style="width:11em"></div><div class="field" style="margin:0"><label for="oZ">Height m</label><input id="oZ" type="number" min="200" max="2500" style="width:7em"></div></div>
+      <div class="field"><label for="oTime">When</label><input id="oTime" type="datetime-local"></div>
+      <button type="submit">Save report</button><span class="saved" id="oSaved"></span>
+      <p class="q" id="oErr" style="color:var(--warn)"></p>
+    </div>
+  </form>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;align-items:center"><b id="oCount" style="font-size:14px"></b><button type="button" id="oExport">Download as CSV</button><button type="button" id="oCopy">Copy as CSV</button><label class="note" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span style="text-decoration:underline">Import a CSV</span><input type="file" id="oImport" accept=".csv,text/csv" style="display:none"></label></div>
+  <ul class="obslog" id="oLog"></ul>
 </div></section>
 
 <style>#main{min-height:440px}#prec{min-height:140px}</style>
@@ -337,6 +382,38 @@ function computeEns(){const h=D.ens,times=h.time,mem=[''];for(let k=1;k<=50;k++)
  const today=Y.dayKey(Date.now()/1000);D.e=Object.keys(days).sort().filter(k=>k>=today).map(k=>{const a=days[k];return {k,slm:Y.median(a.sl),sl10:Y.quant(a.sl,.1),sl90:Y.quant(a.sl,.9),pm:Y.median(a.p),p10:Y.quant(a.p,.1),p90:Y.quant(a.p,.9),ps:a.snow.filter(v=>v>=1).length/a.snow.length}})}
 function renderEns(){const pc=v=>Math.max(0,Math.min(100,(v-400)/1600*100));$('tblEns').tBodies[0].innerHTML=D.e.map(d=>`<tr><td>${esc(Y.fmtD.format(new Date(d.k+'T12:00:00Z')))}</td><td>${slv(d.slm)}</td><td style="text-align:left"><div class="dbar"><span style="left:${pc(d.sl10)}%;width:${Math.max(1,pc(d.sl90)-pc(d.sl10))}%"></span><em style="left:${pc(d.slm)}%"></em></div></td><td>${d.pm.toFixed(1)} mm</td><td>${d.p10.toFixed(0)}–${d.p90.toFixed(0)} mm</td><td>${Math.round(d.ps*100)} %</td></tr>`).join('')}
 function renderEcoList(){$('ecoList').innerHTML=eco.map((e,i)=>`<li>${esc(e.name)} · ${esc(e.alt)} m · ${esc(e.mac)} <button data-i="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">None added yet.</li>'}
+
+/* ---------- observation reports ---------- */
+const OK='obslog',FIELDS=['time_utc','time_local','place','height_m','falling','intensity','ground','depth_cm','slope_snow_m','fc_snowline_m','fc_snow_chance','fc_precip_mm','measured_snowline_m','village_T','village_RH'];
+let obslog=Y.store.get(OK,[]);
+const pad=n=>String(n).padStart(2,'0'),localInput=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const lab={none:'nothing',rain:'rain',mixed:'rain and snow',snow:'snow',freezing_rain:'freezing rain'},glab={none:'no snow on ground',patchy:'patchy snow',closed:'closed snow cover'};
+function resetObs(){$('obsForm').reset();$('intBox').hidden=true;$('oTime').value=localInput(new Date());const pl=Y.store.get('obsplace',null);if(pl){$('oPlace').value=pl.mode;$('otherBox').hidden=pl.mode!=='other';$('oName').value=pl.name||'';$('oZ').value=pl.z||''}}
+function snapshot(t,z){const c=Y.C;if(!c)return {};let i=-1,bd=1e9;c.times.forEach((x,k)=>{const d=Math.abs(x-t);if(d<bd){bd=d;i=k}});if(i<0||bd>2*HR)return {};
+ const ob=c.obs[i]||[...c.obs].reverse().find(o=>o),v=Math.abs(t-Date.now()/1000)<3600?villageObs():null,r=x=>x==null?'':Math.round(x);
+ return {fc_snowline_m:r(c.cons[i]),fc_snow_chance:c.Pm[i]?Math.round(Y.atZ(c.Pm[i],z)*100):'',fc_precip_mm:c.prec[i]!=null?c.prec[i].toFixed(1):'',measured_snowline_m:ob&&!ob.below&&!ob.above?r(ob.z):ob?.below?'below '+r(ob.z):ob?.above?'above '+r(ob.z):'',village_T:v?v.T.toFixed(1):'',village_RH:v?Math.round(v.RH):''}}
+function renderObs(){$('oCount').textContent=obslog.length?`${obslog.length} report${obslog.length>1?'s':''} saved in this browser`:'No reports yet';
+ $('oLog').innerHTML=[...obslog].reverse().slice(0,8).map(o=>`<li><span><b>${esc(o.time_local)}</b> · ${esc(o.place)} ${esc(o.height_m)} m · ${esc(lab[o.falling]||'')}${o.intensity?' ('+esc(o.intensity)+')':''} · ${esc(glab[o.ground]||'')}${o.depth_cm!==''?' '+esc(o.depth_cm)+' cm':''}${o.slope_snow_m!==''?' · slopes white down to '+esc(o.slope_snow_m)+' m':''}</span><button type="button" data-del="${esc(o.time_utc)}">Delete</button></li>`).join('')}
+const toCSV=()=>[FIELDS.join(','),...obslog.map(o=>FIELDS.map(f=>{const v=String(o[f]??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(','))].join('\n');
+$('obsForm').addEventListener('change',e=>{if(e.target.name==='now')$('intBox').hidden=['none'].includes(e.target.value);if(e.target.id==='oPlace')$('otherBox').hidden=e.target.value!=='other'});
+$('obsForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target),now=f.get('now'),ground=f.get('ground');$('oErr').textContent='';
+ if(!now||!ground){$('oErr').textContent='Please answer both: what is falling, and whether there is snow on the ground.';return}
+ const other=$('oPlace').value==='other',z=other?+$('oZ').value:ELEV,place=other?$('oName').value.trim()||'other':'Hollenstein village';
+ if(other&&!(z>0)){$('oErr').textContent='Please enter the height of the place.';return}
+ const d=$('oTime').value?new Date($('oTime').value):new Date(),t=Math.round(d.getTime()/1000);if(isNaN(t)){$('oErr').textContent='Please check the time.';return}
+ Y.store.set('obsplace',{mode:$('oPlace').value,name:$('oName').value,z:$('oZ').value});
+ const rec={time_utc:new Date(t*1000).toISOString().slice(0,16)+'Z',time_local:Y.fmtD.format(d)+' '+pad(d.getHours())+':'+pad(d.getMinutes()),place,height_m:Math.round(z),falling:now,intensity:now!=='none'?(f.get('int')||''):'',ground,depth_cm:$('oDepth').value,slope_snow_m:$('oSlope').value,...snapshot(t,z)};
+ obslog=obslog.filter(o=>o.time_utc!==rec.time_utc||o.place!==rec.place);obslog.push(rec);obslog.sort((a,b)=>a.time_utc<b.time_utc?-1:1);Y.store.set(OK,obslog);
+ renderObs();resetObs();$('oSaved').textContent='Saved ✓';setTimeout(()=>$('oSaved').textContent='',3000)});
+$('oLog').addEventListener('click',e=>{const k=e.target.dataset?.del;if(!k)return;obslog=obslog.filter(o=>o.time_utc!==k);Y.store.set(OK,obslog);renderObs()});
+$('oExport').addEventListener('click',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([toCSV()],{type:'text/csv'}));a.download='observations.csv';document.body.appendChild(a);a.click();a.remove()});
+$('oCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(toCSV());$('oCount').textContent='Copied to the clipboard ✓'}catch(e){$('oCount').textContent='Copying is not allowed here; use Download.'}setTimeout(renderObs,2500)});
+$('oImport').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;const txt=await file.text(),rows=[];let row=[],cur='',q=false;
+ for(let i=0;i<txt.length;i++){const ch=txt[i];if(q){if(ch==='"'&&txt[i+1]==='"'){cur+='"';i++}else if(ch==='"')q=false;else cur+=ch}else if(ch==='"')q=true;else if(ch===','){row.push(cur);cur=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&txt[i+1]==='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}else cur+=ch}
+ if(cur||row.length){row.push(cur);rows.push(row)}const head=rows.shift()||[];let n=0;
+ for(const r of rows){if(r.length<3)continue;const o={};head.forEach((h,k)=>o[h.trim()]=r[k]??'');if(!o.time_utc)continue;if(!obslog.some(x=>x.time_utc===o.time_utc&&x.place===o.place)){obslog.push(o);n++}}
+ obslog.sort((a,b)=>a.time_utc<b.time_utc?-1:1);Y.store.set(OK,obslog);renderObs();$('oCount').textContent=`Imported ${n} new report${n===1?'':'s'} ✓`;setTimeout(renderObs,3000);e.target.value=''});
+resetObs();renderObs();
 
 function draw(){drawMain();drawPrec();drawTH();drawHs();drawProf();drawTprof()}
 function renderAll(){try{Y.compute();renderNowcast();renderKpis();renderLegend();renderBlocks();renderStations();draw()}catch(e){status('Could not compute: '+e.message,true);console.error(e)}
