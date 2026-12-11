@@ -99,11 +99,13 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 
 <section class="band alt" id="stations-sec"><div class="wrap">
   <h2>Stations right now</h2>
-  <p class="sub">Chance that precipitation would fall as snow at each station's height, from its temperature and humidity. Filled dots (●) are the stations used for the measured snowline and the model correction (Hollenstein, Lunz, Königsberg, Palfau Hochkogel, Hochkar, your Ecowitt station and the WU stations you picked, if switched on); hollow dots are neighbours shown for comparison, such as Weyer and Waidhofen; orange dots are your Ecowitt stations, green ones Weather Underground stations. Values that fail the quality control are marked ⚠ and left out. The measured snowline is where this profile crosses the snowline threshold. The dashed line is the corrected model median for this hour.</p>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;align-items:start">
-    <div class="fig" id="prof" style="min-height:380px"><svg id="svgProf"></svg></div>
-    <div class="scroll"><table id="tblSt"><thead><tr><th>Station</th><th>m</th><th>Temp</th><th>RH</th><th>Snow chance</th><th>Snow</th><th>24 h</th><th>Age</th></tr></thead><tbody></tbody></table></div>
+  <p class="sub">Left: measured temperature by height, with the model profile for this hour before and after the station correction; a line bending to warmer values with height is an inversion (cold valley air). Right: chance that precipitation would fall as snow at each station's height, from its temperature and humidity. Filled dots (●) are the stations used for the measured snowline and the model correction (Hollenstein, Lunz, Königsberg, Palfau Hochkogel, Hochkar, your Ecowitt station and the WU stations you picked, if switched on); hollow dots are neighbours shown for comparison, such as Weyer and Waidhofen; orange dots are your Ecowitt stations, green ones Weather Underground stations. Values that fail the quality control are marked ⚠ and left out. The measured snowline is where this profile crosses the snowline threshold. The dashed line is the corrected model median for this hour.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:24px;align-items:start">
+    <div><h3 style="margin:0;font-size:16px">Temperature</h3><div class="fig" id="tprof" style="min-height:380px"><svg id="svgTprof"></svg></div>
+      <div class="legend"><span><i style="background:var(--ink2);height:2px"></i>models, corrected (dashed) and raw (dotted)</span><span><i style="background:#ec4647;height:2px"></i>0 °C</span></div></div>
+    <div><h3 style="margin:0;font-size:16px">Chance of snow</h3><div class="fig" id="prof" style="min-height:380px"><svg id="svgProf"></svg></div></div>
   </div>
+  <div class="scroll" style="margin-top:18px"><table id="tblSt"><thead><tr><th>Station</th><th>m</th><th>Temp</th><th>RH</th><th>Snow chance</th><th>Snow</th><th>24 h</th><th>Age</th></tr></thead><tbody></tbody></table></div>
 </div></section>
 
 <style>.dbar{position:relative;height:14px;background:var(--rule);border-radius:3px;min-width:120px}.dbar>span{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--m1);opacity:.35}.dbar>em{position:absolute;top:-2px;bottom:-2px;width:3px;margin-left:-1px;background:var(--ink);border-radius:2px}</style>
@@ -314,6 +316,18 @@ function drawProf(){const s=$('svgProf'),W=s.clientWidth,H=s.clientHeight;if(!W|
  const ob=[...c.obs].reverse().find(o=>o);if(ob&&!ob.below&&!ob.above)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(ob.z)}" y2="${y(ob.z)}" stroke="var(--snow)" stroke-dasharray="3 3"/><text x="${W-padR-4}" y="${y(ob.z)-5}" text-anchor="end" font-size="12" font-weight="600" fill="var(--ink)">measured snowline ${m0(ob.z)}</text>`;
  s.innerHTML=g}
 
+function drawTprof(){const s=$('svgTprof'),W=s.clientWidth,H=s.clientHeight;if(!W||!D.rows||!Y.C)return;const c=Y.C,pts=D.rows.filter(r=>r.T!=null&&!r.qc&&+r.z>0&&(r.age==null||r.age<3*HR));
+ const iNow=c.times.reduce((b,t,i)=>Math.abs(t-c.now)<Math.abs(c.times[b]-c.now)?i:b,0),zs=Y.ZG.filter(z=>z>=ELEV&&z<=2000),Tc=c.Tm[iNow],cor=Tc?zs.map(z=>Y.atZ(Tc,z)):[],raw=zs.map(z=>Y.rawT(iNow,z));
+ const all=[...pts.map(p=>p.T),...cor,...raw.filter(v=>v!=null)],lo=Math.floor(Math.min(-4,...all)-1),hi=Math.ceil(Math.max(4,...all)+1);
+ const padL=46,padR=12,padT=12,padB=34,zmin=300,zmax=2000,x=v=>padL+(v-lo)/(hi-lo)*(W-padL-padR),y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(H-padT-padB);let g='';
+ for(let z=400;z<=2000;z+=200)g+=`<line x1="${padL}" x2="${W-padR}" y1="${y(z)}" y2="${y(z)}" stroke="var(--rule)"/><text x="${padL-6}" y="${y(z)+4}" text-anchor="end" font-size="11" fill="var(--ink2)">${z}</text>`;
+ const st=hi-lo>14?4:2;for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st)g+=`<text x="${x(v)}" y="${H-padB+16}" text-anchor="middle" font-size="11" fill="var(--ink2)">${v}</text>`;
+ g+=`<text x="${(padL+W-padR)/2}" y="${H-4}" text-anchor="middle" font-size="11" fill="var(--ink2)">Temperature °C</text><line x1="${x(0)}" x2="${x(0)}" y1="${padT}" y2="${H-padB}" stroke="#ec4647" stroke-width="1.5"/>`;
+ const line=(arr,dash)=>`<path d="M${zs.map((z,k)=>arr[k]==null?'':x(arr[k])+' '+y(z)).filter(Boolean).join('L')}" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-dasharray="${dash}"/>`;
+ if(raw.some(v=>v!=null))g+=line(raw,'1 4');if(cor.length)g+=line(cor,'5 4');
+ g+=pts.map(p=>`<circle cx="${x(p.T)}" cy="${y(+p.z)}" r="5" fill="${p.eco?'var(--m2)':p.wu?'var(--m3)':p.core?'var(--ink)':'var(--bg)'}" stroke="${p.core||p.eco||p.wu?'var(--bg)':'var(--ink2)'}" stroke-width="${p.core||p.eco||p.wu?2:1.5}"><title>${esc(p.name)}: ${p.T.toFixed(1)} °C at ${p.z} m</title></circle>`).join('');
+ s.innerHTML=g}
+
 /* ---------- ensemble ---------- */
 function computeEns(){const h=D.ens,times=h.time,mem=[''];for(let k=1;k<=50;k++)mem.push('_member'+String(k).padStart(2,'0'));const days={};
  for(const sfx of mem){const get=n=>h[n+sfx],dd={};
@@ -324,7 +338,7 @@ function computeEns(){const h=D.ens,times=h.time,mem=[''];for(let k=1;k<=50;k++)
 function renderEns(){const pc=v=>Math.max(0,Math.min(100,(v-400)/1600*100));$('tblEns').tBodies[0].innerHTML=D.e.map(d=>`<tr><td>${esc(Y.fmtD.format(new Date(d.k+'T12:00:00Z')))}</td><td>${slv(d.slm)}</td><td style="text-align:left"><div class="dbar"><span style="left:${pc(d.sl10)}%;width:${Math.max(1,pc(d.sl90)-pc(d.sl10))}%"></span><em style="left:${pc(d.slm)}%"></em></div></td><td>${d.pm.toFixed(1)} mm</td><td>${d.p10.toFixed(0)}–${d.p90.toFixed(0)} mm</td><td>${Math.round(d.ps*100)} %</td></tr>`).join('')}
 function renderEcoList(){$('ecoList').innerHTML=eco.map((e,i)=>`<li>${esc(e.name)} · ${esc(e.alt)} m · ${esc(e.mac)} <button data-i="${i}" style="min-height:32px;padding:4px 10px">Remove</button></li>`).join('')||'<li class="note">None added yet.</li>'}
 
-function draw(){drawMain();drawPrec();drawTH();drawHs();drawProf()}
+function draw(){drawMain();drawPrec();drawTH();drawHs();drawProf();drawTprof()}
 function renderAll(){try{Y.compute();renderNowcast();renderKpis();renderLegend();renderBlocks();renderStations();draw()}catch(e){status('Could not compute: '+e.message,true);console.error(e)}
  if(D.ens){try{computeEns();renderEns()}catch(e){console.error(e)}}}
 // the ensemble is the heaviest request: load it only when its section comes into view
@@ -348,7 +362,7 @@ async function loadAll(){if(loading)return;loading=true;Y.stale=null;status('Loa
   status('Updated '+tf(Date.now()/1000)+(D.mos?' · DWD MOS issued '+tf(Date.parse(D.mos.issue)/1000):'')+(Y.stale?' · using saved data from '+[...Y.stale].join(', ')+' (source busy)':'')+(bad.length?' · not available: '+[...new Set(bad)].join(', '):''),bad.length>0||!!Y.stale);
  }catch(e){status('Error: '+e.message,true);console.error(e)}finally{loading=false}}
 
-const ro=new ResizeObserver(draw);for(const id of ['main','prec','th','hs','prof'])ro.observe($(id));
+const ro=new ResizeObserver(draw);for(const id of ['main','prec','th','hs','prof','tprof'])ro.observe($(id));
 const onSet=()=>{S.q=+$('q').value;S.useEco=+$('ueco').value;S.useWU=+$('uwu').value;document.querySelectorAll('.qtxt').forEach(e=>e.textContent=Math.round(S.q*100));S.cool=+$('cool').value;S.corr=+$('corr').value;S.villageSnow=Math.max(0,+$('vsnow').value||0);$('vsn').textContent=S.villageSnow;Y.saveS();if(D.det)renderAll()};
 ['q','ueco','uwu','cool','corr','vsnow'].forEach(id=>$(id).addEventListener('change',onSet));$('reload').addEventListener('click',()=>{try{localStorage.removeItem('ybbs.cache.det')}catch(e){}loadAll();ensAt=0});
 $('ecoForm').addEventListener('submit',async e=>{e.preventDefault();eco.push({name:$('eName').value.trim(),alt:+$('eAlt').value,app:$('eApp').value.trim(),api:$('eApi').value.trim(),mac:$('eMac').value.trim()});Y.store.set('ecowitt',eco);e.target.reset();renderEcoList();await loadEco();if(D.det)renderAll()});
