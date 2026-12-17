@@ -39,7 +39,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 #slider{flex:1 1 260px;padding:0;min-height:44px}#tlabel{font-weight:700;font-size:20px;min-width:9.5em}
 .mapbox{position:relative;width:100%;aspect-ratio:800/600;background:var(--panel);border-radius:6px;overflow:hidden}
 .mapbox canvas,.mapbox svg{position:absolute;inset:0;width:100%;height:100%}.mapbox canvas{image-rendering:auto}
-#zoomer{position:absolute;inset:0;transform-origin:0 0;will-change:transform}.mapbox{touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}.mapbox.zoomed{touch-action:none}.mapbox.drag{cursor:grabbing}
+.mapbox{touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}.mapbox.zoomed{touch-action:none}.mapbox.drag{cursor:grabbing}
 .zbtn{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;z-index:3}.zbtn button{min-height:36px;width:36px;padding:0;font-size:20px;line-height:1;background:var(--bg);box-shadow:0 1px 4px #0003}
 .zhint{position:absolute;left:8px;bottom:8px;font-size:12px;background:color-mix(in srgb,var(--bg) 85%,transparent);padding:2px 7px;border-radius:4px;z-index:3;pointer-events:none}
 .readout{font-size:14px;color:var(--ink2);min-height:1.6em;margin-top:6px}
@@ -57,7 +57,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     <label><input type="checkbox" id="adj" checked style="min-height:auto"> Use station-corrected snowline (off: C-LAEF snowfall limit)</label>
     <span class="sub" id="shift"></span>
   </div>
-  <div class="mapbox" id="mapbox"><div id="zoomer"><canvas id="map" width="800" height="600"></canvas><img id="detail" alt="" style="position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:soft-light;opacity:0;pointer-events:none"><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg></div><div class="zbtn"><button id="zin" title="Zoom in" aria-label="Zoom in">+</button><button id="zout" title="Zoom out" aria-label="Zoom out">−</button><button id="zres" title="Whole area" aria-label="Show whole area" style="font-size:15px">⤢</button></div><div class="zhint" id="zhint">Scroll or pinch to zoom · drag to move</div></div>
+  <div class="mapbox" id="mapbox"><canvas id="map" width="800" height="600"></canvas><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg><div class="zbtn"><button id="zin" title="Zoom in" aria-label="Zoom in">+</button><button id="zout" title="Zoom out" aria-label="Zoom out">−</button><button id="zres" title="Whole area" aria-label="Show whole area" style="font-size:15px">⤢</button></div><div class="zhint" id="zhint">Scroll or pinch to zoom · drag to move</div></div>
   <div class="readout" id="readout">Point at the map for details.</div>
   <div class="legend" id="legH"><span><i style="background:var(--rain)"></i>Rain</span><span><i style="background:var(--mix)"></i>Rain and snow</span><span><i style="background:var(--snow)"></i>Snow</span><span><i style="background:var(--ink);height:3px"></i>Snowline on the terrain</span><span>Stronger colour = heavier precipitation</span></div>
   <div class="legend" id="legC" hidden><span><i style="background:#f4f8fb;border:1px solid var(--rule)"></i>Closed snow cover (darker blue edge = thin)</span><span><i style="background:#9ab3c4"></i>Patchy, under 1 cm</span><span>Dots: observations the snow edge is built from (blue = snow, brown = bare; your reports, TAWES, sensors). Sunny slopes start with a higher edge, shady ones lower.</span><span>Starts from today's snow sensors; fresh snow from C-LAEF; melting by ground, air, rain and sun with terrain shade; less snow and sun on the ground in forest</span></div>
@@ -159,7 +159,7 @@ function packMap(hours){const R=TER.rows,C=TER.cols,N=R*C,H=TER.H,F=TER.forest,S
  for(let k=0;k<N;k++)swe[k]=ST[k].swe;return swe}
 
 /* map rendering */
-const CTX=$('map').getContext('2d');let IMG=null;
+const SRC=document.createElement('canvas');SRC.width=800;SRC.height=600;const CTX=SRC.getContext('2d');let IMG=null;
 const hex=h=>{h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))};
 const COL={R:hex('#1b64be'),M:hex('#6a4ce2'),S:hex('#00a3c4')},RAMP=['#cce3fd','#84b9f3','#338ced','#1b64be','#0e3d7e'].map(hex);
 const ramp=f=>{f=Math.max(0,Math.min(1,f))*(RAMP.length-1);const i=Math.min(RAMP.length-2,Math.floor(f)),w=f-i;return RAMP[i].map((v,k)=>v+(RAMP[i+1][k]-v)*w)};
@@ -174,7 +174,7 @@ function drawStatic(mode,R,C,N,d,H,sh){const F=TER.forest;let swe=null,mx=8;
   if(swe){const v=swe[k];if(v>=2.5){const a=Math.min(1,0.55+v/40),c=v<10?[200,222,236]:[244,248,251];r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}else if(v>0.3){r=r*.6+154*.4;gg=gg*.6+179*.4;b=b*.6+196*.4}}
   else{const c=sr(TER.sun.h[k]/mx);r=c[0]*(0.75+0.25*sh[k]);gg=c[1]*(0.75+0.25*sh[k]);b=c[2]*(0.75+0.25*sh[k])}
   d[4*k]=r;d[4*k+1]=gg;d[4*k+2]=b;d[4*k+3]=255}
- CTX.putImageData(IMG,0,0);G.static=mode;G.acc=null;
+ CTX.putImageData(IMG,0,0);present();G.static=mode;G.acc=null;
  $('tlabel').textContent=mode==='sun'?'Clear-sky sun, '+$('sunmon').textContent:(mode==='c0'?'White ground now':'White ground at '+fmtT.format(new Date(Date.now()+(mode==='c24'?24:48)*HR*1000)));$('shift').textContent='';drawSections();if(swe)drawEdgeObs()}
 function drawEdgeObs(){const SI=G.SI;if(!SI)return;const ov=$('ov'),k=Math.min(2,800/($('mapbox').clientWidth||800))/ZM.z;let g='';
  for(const q of SI.pts){const x=(q.lon-TER.lon0)/(TER.lon1-TER.lon0)*800,y=(TER.lat1-q.lat)/(TER.lat1-TER.lat0)*600;if(x<0||x>800||y<0||y>600)continue;const lab=q.edge!=null?'white ≥ '+q.edge+' m':q.snow==='none'?'bare '+q.z+' m':q.snow==='patchy'?'patchy '+q.z+' m':'snow '+q.z+' m',col=q.edge!=null||q.snow!=='none'?'#0b6e8a':'#8a4b0b';
@@ -193,7 +193,7 @@ function drawMap(){G.static=null;if(!GR.times||!TER.H||!Y.C)return;const R=TER.r
   else{slv[k]=sl(k);const p=ncA?ncA[NC.near[k]]*4:bil(TP,k);if(p>=0.1){const f=fr(H[k],k),c=f>=.8?COL.S:f<=.2?COL.R:COL.M,a=Math.min(.8,.3+p/2.5);r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}}
   d[4*k]=r;d[4*k+1]=gg;d[4*k+2]=b;d[4*k+3]=255}
  if(!acc)for(let rr=0;rr<R-1;rr++)for(let c=0;c<C-1;c++){const k=rr*C+c,s=H[k]>slv[k];if(s!==(H[k+1]>slv[k+1])||s!==(H[k+C]>slv[k+C])){d[4*k]=20;d[4*k+1]=28;d[4*k+2]=36}}
- CTX.putImageData(IMG,0,0);G.acc=acc;G.fr=fr;G.sl=sl;G.ncA=ncA;G.TP=TP;
+ CTX.putImageData(IMG,0,0);present();G.acc=acc;G.fr=fr;G.sl=sl;G.ncA=ncA;G.TP=TP;
  $('tlabel').textContent=fmtT.format(new Date(t*1000))+(mode==='nc'?' (nowcast)':'');const ci=cIdx(t);
  $('shift').textContent=ci>=0&&Y.C.cons[ci]!=null?`Snowline at Hollenstein ${Y.C.cons[ci]<ELEV?'down to the valley':Math.round(Y.C.cons[ci]/10)*10+' m'}`:'';
  drawSections()}
@@ -205,7 +205,7 @@ function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800))/ZM
  for(const st of [...(D.st||[]),...(D.tawes||[]).filter(t=>!t.lawis)]){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
   s+=`<rect x="${x-3*k}" y="${y-3*k}" width="${6*k}" height="${6*k}" fill="#fff" stroke="#1b242c" stroke-width="${k}"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6*k}" y="${y+4*k}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${T.toFixed(1)}°</text>`}
  $('ov').innerHTML=s;if(G.static&&G.static!=='sun'&&G.SI)drawEdgeObs()}
-$('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b=$('map').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
+$('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b=$('map').getBoundingClientRect(),v=view(),c=Math.floor((v.x+(e.clientX-b.left)/b.width*v.w)/800*TER.cols),r=Math.floor((v.y+(e.clientY-b.top)/b.height*v.h)/600*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
  const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
  if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
  if(!G.fr||!G.static&&!Y.C){$('readout').textContent=`${Math.round(z)} m · ${fo}${su}`;return}
@@ -264,10 +264,19 @@ $('slider').addEventListener('input',redraw);$('mode').addEventListener('change'
 let timer=null;$('play').addEventListener('click',()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶';return}$('play').textContent='❚❚';timer=setInterval(()=>{const s=$('slider');s.value=(+s.value+1)%(+s.max+1);drawMap()},700)});
 /* zoom and pan: wheel or pinch to zoom, drag to move, double-click to zoom in */
 const ZM={z:1,x:0,y:0,drag:false,pts:new Map()};
-function zApply(redrawOv=true){const b=$('mapbox'),W=b.clientWidth,H=b.clientHeight;ZM.z=Math.max(1,Math.min(12,ZM.z));ZM.x=Math.min(0,Math.max(W-W*ZM.z,ZM.x));ZM.y=Math.min(0,Math.max(H-H*ZM.z,ZM.y));
- $('zoomer').style.transform=`translate(${ZM.x}px,${ZM.y}px) scale(${ZM.z})`;const dt=$('detail');if(ZM.z>1.3&&!dt.src)dt.src='data/detail.png';dt.style.opacity=Math.max(0,Math.min(0.95,(ZM.z-1.2)/1.5)).toFixed(2);b.classList.toggle('zoomed',ZM.z>1.01);$('zhint').hidden=ZM.z>1.01;
- if(redrawOv&&G.sec&&TER.H){cancelAnimationFrame(ZM.raf);ZM.raf=requestAnimationFrame(drawOverlay)}}
-function zAt(f,cx,cy){const nz=Math.max(1,Math.min(12,ZM.z*f)),k=nz/ZM.z;ZM.x=cx-(cx-ZM.x)*k;ZM.y=cy-(cy-ZM.y)*k;ZM.z=nz;zApply()}
+const DET=new Image();let detOK=false;DET.onload=()=>{detOK=true;present()};
+// visible part of the map in 800x600 units
+const view=()=>{const b=$('mapbox'),W=b.clientWidth||800,H=b.clientHeight||600;return {x:-ZM.x/(W*ZM.z)*800,y:-ZM.y/(H*ZM.z)*600,w:800/ZM.z,h:600/ZM.z,W,H}};
+function present(){const cv=$('map'),v=view(),dpr=Math.min(3,window.devicePixelRatio||1),cw=Math.round(v.W*dpr),ch=Math.round(v.H*dpr);
+ if(cv.width!==cw||cv.height!==ch){cv.width=cw;cv.height=ch}const x=cv.getContext('2d');x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+ x.globalCompositeOperation='source-over';x.globalAlpha=1;x.drawImage(SRC,v.x,v.y,v.w,v.h,0,0,cw,ch);
+ const op=Math.max(0,Math.min(0.95,(ZM.z-1.2)/1.5));if(op>0&&!DET.src)DET.src='data/detail.png';
+ if(op>0&&detOK){const f=DET.width/800;x.globalCompositeOperation='soft-light';x.globalAlpha=op;x.drawImage(DET,v.x*f,v.y*f,v.w*f,v.h*f,0,0,cw,ch);x.globalCompositeOperation='source-over';x.globalAlpha=1}
+ $('ov').setAttribute('viewBox',`${v.x.toFixed(2)} ${v.y.toFixed(2)} ${v.w.toFixed(2)} ${v.h.toFixed(2)}`)}
+function zApply(redrawOv=true){const b=$('mapbox'),W=b.clientWidth,H=b.clientHeight;ZM.z=Math.max(1,Math.min(8,ZM.z));ZM.x=Math.min(0,Math.max(W-W*ZM.z,ZM.x));ZM.y=Math.min(0,Math.max(H-H*ZM.z,ZM.y));
+ b.classList.toggle('zoomed',ZM.z>1.01);$('zhint').hidden=ZM.z>1.01;cancelAnimationFrame(ZM.raf);
+ ZM.raf=requestAnimationFrame(()=>{present();if(G.sec&&TER.H&&Math.abs((ZM.lastOvZ||1)-ZM.z)>1e-3){ZM.lastOvZ=ZM.z;drawOverlay()}})}
+function zAt(f,cx,cy){const nz=Math.max(1,Math.min(8,ZM.z*f)),k=nz/ZM.z;ZM.x=cx-(cx-ZM.x)*k;ZM.y=cy-(cy-ZM.y)*k;ZM.z=nz;zApply()}
 {const b=$('mapbox'),loc=e=>{const r=b.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
  b.addEventListener('wheel',e=>{if(ZM.z<=1.001&&e.deltaY>0)return;e.preventDefault();const [x,y]=loc(e);zAt(Math.exp(-e.deltaY*(e.deltaMode===1?0.05:0.0018)),x,y)},{passive:false});
  b.addEventListener('dblclick',e=>{if(e.target.closest('.zbtn'))return;const [x,y]=loc(e);zAt(e.shiftKey?0.5:2,x,y)});
