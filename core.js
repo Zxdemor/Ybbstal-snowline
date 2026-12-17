@@ -11,12 +11,12 @@ Y.MODELS = [
   {id:'icon_eu', name:'ICON-EU', c:'--m3', maxLead:120},
   {id:'ecmwf_ifs025', name:'ECMWF IFS', c:'--m4', maxLead:240},
   {id:'ecmwf_aifs025_single', name:'ECMWF AIFS', c:'--m5', maxLead:240}];
-Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
-Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'PALF2'];
-Y.EXTRA = {stm: ['PALF2']}; // stations from other provinces' avalanche services
+Y.LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700, 600];
+Y.CORR = ['HOYB2', 'KOHO2', 'HOSO2', 'HOGE1', 'LUNZ1', 'PALF2', 'TAMI1', 'GRBU1', 'HOEB1', 'ZINO1'];
+Y.EXTRA = {stm: ['PALF2', 'TAMI1', 'GRBU1', 'HOEB1', 'ZINO1']}; // stations from other provinces' avalanche services
 Y.SNOWST = ['KOHO2', 'HOSO2', 'OTLA2', 'NSCH2', 'PALF2'];
 Y.HIDE = ['LABE2']; // Lackenhof Bergstation: no humidity, temperature does not fit its neighbours
-Y.ZG = []; for (let z = 250; z <= 2400; z += 25) Y.ZG.push(z);
+Y.ZG = []; for (let z = 250; z <= 4300; z += 25) Y.ZG.push(z);
 
 /* settings shared by both pages */
 const KEY = 'ybbs.settings2';
@@ -82,7 +82,7 @@ Y.profileFrom = (get, i, z0) => { const pts = []; const T2 = get('temperature_2m
   pts.sort((a, b) => a.z - b.z); return pts.length >= 2 ? pts : null };
 Y.interpAt = (p, z) => { if (z <= p[0].z) return {T: p[0].T + 0.0065 * (p[0].z - z), RH: p[0].RH};
   for (let i = 1; i < p.length; i++) if (z <= p[i].z) { const a = p[i - 1], b = p[i], w = (z - a.z) / (b.z - a.z); return {T: a.T + (b.T - a.T) * w, RH: a.RH + (b.RH - a.RH) * w} }
-  return {T: p.at(-1).T, RH: p.at(-1).RH} };
+  return {T: p.at(-1).T - 0.0065 * (z - p.at(-1).z), RH: p.at(-1).RH} }; // above the last point: standard lapse rate, never a constant warm layer
 /* station bias as a function of height: interpolated between the stations' own errors */
 Y.biasFn = pts => !pts || !pts.length ? null : z => { if (z <= pts[0].z) return pts[0].b; for (let k = 1; k < pts.length; k++) if (z <= pts[k].z) { const a = pts[k - 1], b = pts[k]; return a.b + (b.b - a.b) * (z - a.z) / (b.z - a.z) } return pts.at(-1).b };
 /* column on the height grid: corrected temperature, humidity, p(snow) */
@@ -91,7 +91,24 @@ Y.column = (pts, bf, w, cool) => { const n = Y.ZG.length, T = new Float32Array(n
   if (cool > 0) { let top = -1; for (let k = n - 1; k >= 0; k--) if (T[k] > 0) { top = k; break }
     for (let k = 0; k <= top; k++) if (T[k] > 0) T[k] = Math.max(0, T[k] - cool) }
   for (let k = 0; k < n; k++) P[k] = Y.pSnow(T[k], RH[k]);
-  return {T, RH, P} };
+  return Y.melt({T, RH, P}) };
+/* Melting on the way down (after Bourgouin 2000): precipitation starts as snow at the top and collects melting energy
+   in every layer warmer than 0 °C (wet-bulb, since falling precipitation cools dry air towards it): below 5.6 J/kg it stays
+   snow, above 13.2 J/kg it is fully melted. Melted precipitation falling into a deep enough cold layer refreezes to ice
+   pellets, otherwise it arrives as freezing rain. The snow chance at each height is the lower of the surface relation
+   (Jennings) and the unmelted fraction, so a warm layer above cold valley air now prevents snow below it. */
+Y.melt = col => { const {T, RH, P} = col, n = T.length, L = new Float32Array(n), IP = new Uint8Array(n);
+  let PA = 0, NA = 0, liq = 0, ice = false;
+  for (let k = n - 1; k >= 0; k--) { const t = T[k];
+    if (t > 0) { const tw = Y.wetbulb(t, RH[k], Y.pOfZ(Y.ZG[k])); if (tw > 0) { PA += 9.81 * tw / (tw + 273.15) * 25; NA = 0; ice = false } }
+    else if (liq > 0) { NA += 9.81 * (-t) / (t + 273.15) * 25; if (NA > 50 + 0.66 * PA) ice = true }
+    liq = Math.max(0, Math.min(1, (PA - 5.6) / 7.6)); L[k] = liq; IP[k] = ice && liq > 0 ? 1 : 0;
+    P[k] = IP[k] ? 0 : Math.min(P[k], 1 - liq) }
+  return {...col, L, IP} };
+/* T and RH from scattered points (stations, then models above them) on the height grid, with melting */
+Y.profileCol = pts => { const s = [...pts].sort((a, b) => a.z - b.z), n = Y.ZG.length, T = new Float32Array(n), RH = new Float32Array(n), P = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const v = Y.interpAt(s, Y.ZG[k]); T[k] = v.T; RH[k] = v.RH; P[k] = Y.pSnow(v.T, v.RH) }
+  return Y.melt({T, RH, P}) };
 /* height where p(snow) falls below q, scanning down from the top */
 Y.levelOf = (P, q) => { const n = P.length; if (P[n - 1] < q) return {z: Y.ZG[n - 1], above: true};
   for (let k = n - 2; k >= 0; k--) if (P[k] < q) { const w = (q - P[k]) / (P[k + 1] - P[k] || 1); return {z: Y.ZG[k] + w * (Y.ZG[k + 1] - Y.ZG[k])} }
@@ -197,6 +214,17 @@ Y.loadNowcast = async () => { const j = await Y.getJSON(`https://dataset.api.hub
   D.nc = t.map((ts, i) => { const c = P.rr.data[i] ?? prev, rr = Math.max(0, c - prev); prev = c; return {t: ts, rr, T: P.t2m.data[i], RH: P.rh2m.data[i], pt: P.pt.data[i], ff: P.ff.data[i]} });
   D.ncRef = j.reference_time };
 
+/* Measured snowline: the stations form the profile; above the highest one the (station-corrected) model median continues it,
+   so that a warm layer higher up is still taken into account. The snowline is where the chance of snow crosses the threshold
+   between two stations; if it lies above the highest station, the model part gives an estimate (marked est). */
+Y.measured = (stations, i) => { const st = stations.filter(o => o.z > 0 && o.T != null && o.RH != null).sort((a, b) => a.z - b.z); if (st.length < 3) return null;
+  const Q = Y.S.q || 0.5, top = st.at(-1).z, pts = st.map(o => ({z: o.z, T: o.T, RH: o.RH})), C = Y.C_partial;
+  if (C?.Tm?.[i]) for (let z = Math.ceil((top + 100) / 100) * 100; z <= Y.ZG.at(-1); z += 100) pts.push({z, T: Y.atZ(C.Tm[i], z), RH: Y.atZ(C.Rm[i], z)});
+  const col = Y.profileCol(pts), p = st.map(o => Y.atZ(col.P, o.z));
+  if (p.at(-1) < Q) { const e = Y.levelOf(col.P, Q); return {z: top, above: true, est: e.z > top ? e.z : null, col} }
+  for (let k = st.length - 2; k >= 0; k--) if (p[k] < Q) return {z: st[k].z + (Q - p[k]) / ((p[k + 1] - p[k]) || 1) * (st[k + 1].z - st[k].z), col};
+  return {z: st[0].z, below: true, col} };
+
 /* main computation */
 Y.compute = () => {
   mergeEco(); const h = D.det, T = h.time, now = Date.now() / 1000, S = Y.S, nZ = Y.ZG.length, Q = S.q || 0.5;
@@ -235,21 +263,18 @@ Y.compute = () => {
       const ce = use ? Math.max(0, cool[i] - w * b.cbar) : cool[i]; coolEff.push(ce);
       const col = Y.column(P, b.at, w, ce); cols.push(col);
       z50.push(Y.levelOf(col.P, Q)); z20.push(Y.levelOf(col.P, 0.2)); z80.push(Y.levelOf(col.P, 0.8));
-      const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); let warm = false; for (let k = k0 + 1; k < Math.min(nZ, k0 + 100); k++) if (col.T[k] > 1) warm = true;
-      fz.push(col.T[k0] < 0 && warm) });
+      const k0 = Math.round((Y.ELEV - Y.ZG[0]) / 25); fz.push(col.T[k0] <= 0 && col.L[k0] > 0.5 ? (col.IP[k0] ? 'ip' : 'fz') : false) });
     return {...m, b: bNow, cool: coolEff, cols, z50, z20, z80, fz} });
   const n = T.length, cons = [], c20 = [], c80 = [], Pm = [], Tm = [], Rm = [], prec = [], fzc = [], coolm = [];
   for (let i = 0; i < n; i++) { const act = res.filter(m => m.cols[i]);
     cons.push(Y.median(act.map(m => m.z50[i].z))); c20.push(Y.median(act.map(m => m.z20[i].z))); c80.push(Y.median(act.map(m => m.z80[i].z)));
-    prec.push(Y.median(act.map(m => h['precipitation_' + m.id]?.[i]))); fzc.push(act.filter(m => m.fz[i]).length >= 2); coolm.push(Y.median(act.map(m => m.cool[i])));
+    prec.push(Y.median(act.map(m => h['precipitation_' + m.id]?.[i]))); { const f = act.filter(m => m.fz[i] === 'fz').length, ip = act.filter(m => m.fz[i] === 'ip').length; fzc.push(f + ip >= 2 && (prec.at(-1) ?? 0) >= 0.1 ? (f >= ip ? 'fz' : 'ip') : false) } // only when precipitation is expected coolm.push(Y.median(act.map(m => m.cool[i])));
     if (!act.length) { Pm.push(null); Tm.push(null); Rm.push(null); continue }
     const P = new Float32Array(nZ), TT = new Float32Array(nZ), RR = new Float32Array(nZ);
     for (let k = 0; k < nZ; k++) { P[k] = Y.median(act.map(m => m.cols[i].P[k])); TT[k] = Y.median(act.map(m => m.cols[i].T[k])); RR[k] = Y.median(act.map(m => m.cols[i].RH[k])) } Pm.push(P); Tm.push(TT); Rm.push(RR) }
-  // measured snowline: p(snow) from station T and RH, crossing 50 %
-  const obs = T.map(t => { const ob = D.obsQ?.[t]; if (!ob || t > now) return null; const pts = Object.values(ob).sort((a, b) => a.z - b.z); if (pts.length < 3) return null;
-    const p = pts.map(o => Y.pSnow(o.T, o.RH)); if (p.at(-1) < Q) return {z: pts.at(-1).z, above: true};
-    for (let k = pts.length - 2; k >= 0; k--) if (p[k] < Q) return {z: pts[k].z + (Q - p[k]) / ((p[k + 1] - p[k]) || 1) * (pts[k + 1].z - pts[k].z)};
-    return {z: pts[0].z, below: true} });
+  Y.C_partial = {Tm, Rm};
+  // measured snowline: stations, continued by the models above the highest one, with melting
+  const obs = T.map((t, i) => { const ob = D.obsQ?.[t]; if (!ob || t > now) return null; const r = Y.measured(Object.values(ob), i); if (r) r.dry = (prec[i] ?? 0) < 0.1; return r });
   Y.C = {times: T, now, res, cons, c20, c80, Pm, Tm, Rm, prec, fz: fzc, cool: coolm, obs};
   return Y.C };
 Y.snowFrac = (h, i) => { const P = Y.C.Pm[i]; return P ? Y.atZ(P, h) : 0 };
