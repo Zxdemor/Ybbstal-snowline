@@ -25,7 +25,7 @@ POINTS = [  # name, lat, lon, elevation
 ]
 SMET_IDS = ["HOYB2", "KOHO2", "HOSO2", "HOGE1", "LUNZ1", "WAID1"]
 MODELS = "geosphere_seamless,icon_d2,icon_eu,ecmwf_ifs025,ecmwf_aifs025_single"
-LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700]
+LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700, 600]
 BBOX = (47.66, 14.53, 48.00, 15.17)
 
 
