@@ -1,5 +1,7 @@
 # Ybbstal snowline
 
+https://zxdemor.github.io/Ybbstal-snowline/
+
 Experimental snowline, precipitation-type and fresh-snow forecast for the Ybbstal around Hollenstein an der Ybbs.
 
 - `index.html`: snowline forecast for Hollenstein (5 models, station-corrected), 6-hour table, stations, ECMWF 10-day outlook, your own Ecowitt stations.
