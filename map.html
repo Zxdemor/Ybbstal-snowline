@@ -50,13 +50,15 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     <input id="slider" type="range" min="0" max="0" value="0" aria-label="Forecast hour">
   </div>
   <div class="ctl">
-    <label>Show <select id="mode"><option value="nc">Next 3 hours (INCA nowcast)</option><option value="h" selected>Precipitation type, by hour</option><option value="24">Fresh snow, next 24 h</option><option value="48">Fresh snow, next 48 h</option></select></label>
+    <label>Show <select id="mode"><option value="nc">Next 3 hours (INCA nowcast)</option><option value="h" selected>Precipitation type, by hour</option><option value="24">Fresh snow, next 24 h</option><option value="48">Fresh snow, next 48 h</option><option value="c24">White ground in 24 h (snow-pack model)</option><option value="c48">White ground in 48 h (snow-pack model)</option><option value="sun">Sun hours per day, this month (terrain shade)</option></select></label>
     <label><input type="checkbox" id="adj" checked style="min-height:auto"> Use station-corrected snowline (off: C-LAEF snowfall limit)</label>
     <span class="sub" id="shift"></span>
   </div>
   <div class="mapbox" id="mapbox"><canvas id="map" width="800" height="600"></canvas><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg></div>
   <div class="readout" id="readout">Point at the map for details.</div>
   <div class="legend" id="legH"><span><i style="background:var(--rain)"></i>Rain</span><span><i style="background:var(--mix)"></i>Rain and snow</span><span><i style="background:var(--snow)"></i>Snow</span><span><i style="background:var(--ink);height:3px"></i>Snowline on the terrain</span><span>Stronger colour = heavier precipitation</span></div>
+  <div class="legend" id="legC" hidden><span><i style="background:#f4f8fb;border:1px solid var(--rule)"></i>Closed snow cover (darker blue edge = thin)</span><span><i style="background:#9ab3c4"></i>Patchy, under 1 cm</span><span>Starts from today's snow sensors; fresh snow from C-LAEF; melting by ground, air, rain and sun with terrain shade; less snow and sun on the ground in forest</span></div>
+  <div class="legend" id="legSun" hidden><span>Sun hours per day 0<span class="ramp" style="background:linear-gradient(90deg,#2b2f36,#7a5a1e,#d99a1a,#ffd35a)"></span><span id="sunmax">8</span> h</span><span>Clear-sky day in the middle of <b id="sunmon"></b>; hills, slope and aspect from the terrain</span></div>
   <div class="legend" id="legS" hidden><span>Fresh snow 0<span class="ramp"></span><span id="smax">30</span> cm</span><span>1 cm per mm of water; no melting or settling</span></div>
 </div></section>
 
@@ -74,11 +76,11 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 
 <section class="band"><div class="wrap">
   <h2>How the map is made</h2>
-  <p class="sub">Precipitation and the snowfall limit come from GeoSphere Austria's C-LAEF 1 km model (Data Hub, CC BY 4.0), interpolated onto Copernicus GLO-30 terrain resampled to about 55 m (a surface model, so forests add some metres). The chance of snow at each terrain point uses the station-corrected, multi-model snow profile above Hollenstein (Jennings et al. 2018 relation, with melting cooling), moved up or down by how much C-LAEF's snowfall limit at that point differs from Hollenstein. So C-LAEF provides the spatial pattern and the corrected forecast the level. The next-3-hours mode uses GeoSphere's INCA nowcast precipitation. Cross-sections use C-LAEF or ICON-D2 pressure-level profiles via Open-Meteo. Experimental, not an official forecast.</p>
+  <p class="sub">Precipitation and the snowfall limit come from GeoSphere Austria's C-LAEF 1 km model (Data Hub, CC BY 4.0), interpolated onto Copernicus GLO-30 terrain resampled to about 55 m (a surface model, so forests add some metres). The chance of snow at each terrain point uses the station-corrected, multi-model snow profile above Hollenstein (Jennings et al. 2018 relation, with melting cooling), moved up or down by how much C-LAEF's snowfall limit at that point differs from Hollenstein. So C-LAEF provides the spatial pattern and the corrected forecast the level. The next-3-hours mode uses GeoSphere's INCA nowcast precipitation. Cross-sections use C-LAEF or ICON-D2 pressure-level profiles via Open-Meteo. Experimental, not an official forecast. Sun hours: horizons computed from the same terrain for a clear day in the middle of each month. Forest: ESA WorldCover 2021, 10 m (© ESA WorldCover project, CC BY 4.0).</p>
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=10"></script>
+<script src="core.js?v=11"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -95,7 +97,10 @@ async function loadTerrain(){const meta=await Y.getJSON('data/terrain.json');Obj
  const R=meta.rows,C=meta.cols,dy=(meta.lat1-meta.lat0)/R*111200,dx=(meta.lon1-meta.lon0)/C*111200*Math.cos(47.83*Math.PI/180),sh=new Float32Array(R*C),az=315*Math.PI/180,al=40*Math.PI/180;
  for(let r=0;r<R;r++)for(let c=0;c<C;c++){const g=(rr,cc)=>H[Math.min(R-1,Math.max(0,rr))*C+Math.min(C-1,Math.max(0,cc))];
   const zx=(g(r,c+1)-g(r,c-1))/(2*dx),zy=(g(r-1,c)-g(r+1,c))/(2*dy),sl=Math.atan(1.6*Math.hypot(zx,zy)),asp=Math.atan2(zy,-zx);
-  sh[r*C+c]=Math.max(0,Math.sin(al)*Math.cos(sl)+Math.cos(al)*Math.sin(sl)*Math.cos(az-Math.PI/2+asp))}TER.sh=sh}
+  sh[r*C+c]=Math.max(0,Math.sin(al)*Math.cos(sl)+Math.cos(al)*Math.sin(sl)*Math.cos(az-Math.PI/2+asp))}TER.sh=sh;
+ await Promise.all([loadRaster('data/forest.png').then(d=>{const f=new Float32Array(R*C);for(let i=0;i<f.length;i++)f[i]=d[4*i]/255;TER.forest=f}).catch(()=>{TER.forest=null}),loadSunRaster()])}
+async function loadRaster(src){const img=new Image();img.src=src;await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return x.getImageData(0,0,img.width,img.height).data}
+async function loadSunRaster(){const m=Y.sunMonth();try{const d=await loadRaster(`data/sun_${String(m).padStart(2,'0')}.png`),N=d.length/4,h=new Float32Array(N),rel=new Float32Array(N),svf=new Float32Array(N);for(let i=0;i<N;i++){h[i]=d[4*i]/16;rel[i]=d[4*i+1]/100;svf[i]=d[4*i+2]/255}TER.sun={m,h,rel,svf}}catch(e){TER.sun=null}}
 const tH=(lat,lon)=>{const r=Math.round((TER.lat1-lat)/(TER.lat1-TER.lat0)*TER.rows-.5),c=Math.round((lon-TER.lon0)/(TER.lon1-TER.lon0)*TER.cols-.5);return TER.H[Math.min(TER.rows-1,Math.max(0,r))*TER.cols+Math.min(TER.cols-1,Math.max(0,c))]};
 
 /* C-LAEF grid */
@@ -129,6 +134,26 @@ function fracFn(t){const gi=gIdx(t),SL=GR.sl[gi],ci=cIdx(t),P=ci>=0?Y.C.Pm[ci]:n
  return (h,k)=>Math.max(0,Math.min(1,(h-(bil(SL,k)-150))/300))}
 function slFn(t){const gi=gIdx(t),SL=GR.sl[gi],ci=cIdx(t);if($('adj').checked&&ci>=0&&Y.C.cons[ci]!=null){const off=Y.C.cons[ci]-gridAt(SL,LAT,LON);return k=>bil(SL,k)+off}return k=>bil(SL,k)}
 
+/* snow pack on every map cell: same physics as the snow-pack model on the forecast page (core.js Y.pack) */
+function packMap(hours){const R=TER.rows,C=TER.cols,N=R*C,H=TER.H,F=TER.forest,SU=TER.sun,c=Y.C,h=D.det,now=Date.now()/1000;
+ const g0=gIdx(now),hs0=Y.initSnow(),lut=new Float32Array(260);for(let j=0;j<260;j++)lut[j]=hs0(j*10);
+ const med=(n,i)=>Y.median(Y.MODELS.map(m=>h[n+'_'+m.id]?.[i])),ci0=cIdx(now),soil0=(ci0>=0?med('soil_temperature_6cm',ci0):null)??2;
+ const swe=new Float32Array(N),ts=new Float32Array(N),age=new Float32Array(N).fill(3),Cg=1e5,Lf=334000;
+ for(let k=0;k<N;k++){swe[k]=lut[Math.min(259,Math.max(0,Math.round(H[k]/10)))]*2.5;ts[k]=soil0-0.003*(H[k]-ELEV)*0.6}
+ const air=new Float32Array(260),Tz=new Float32Array(260),gate=new Float32Array(260);
+ for(let gi=g0;gi<Math.min(GR.times.length,g0+hours);gi++){const t=GR.times[gi],ci=cIdx(t);if(ci<0)break;const f=fracFn(t),TP=GR.tp[gi],dir=med('direct_radiation',ci)??0,dif=med('diffuse_radiation',ci)??0;
+  for(let j=0;j<260;j++){const z=j*10,Ta=Y.tempAt(z,ci)??0,RH=c.Rm[ci]?Y.atZ(c.Rm[ci],z):90,Te=Ta+0.7*Y.dewpoint(Ta,RH);Tz[j]=Ta;air[j]=Te>0?0.05*Te:0;gate[j]=Math.max(0,Math.min(1,(Ta+4)/4))}
+  for(let k=0;k<N;k++){const j=Math.min(259,Math.max(0,Math.round(H[k]/10))),fo=F?F[k]:0,p=bil(TP,k);let sn=0,rn=0;
+   if(p>0.02){const fr=f(H[k],k);sn=p*fr*(1-0.4*fo);rn=p*(1-fr)}
+   if(sn>=0.5)age[k]=0;else age[k]+=1/24;
+   let w=swe[k]+sn,m=0;
+   if(w>0){if(ts[k]>0){const mg=Math.min(w,Cg*ts[k]/Lf);m+=mg;ts[k]-=mg*Lf/Cg}m+=0.02;
+    m+=air[j]*(1-0.3*fo);if(Tz[j]>0)m+=rn*4.18*Tz[j]/334;
+    const alb=0.65+0.2*Math.exp(-age[k]/5),rel=SU?SU.rel[k]:0.8,svf=SU?SU.svf[k]:0.95;m+=(1-alb)*(dir*rel+dif*svf)*(1-0.7*fo)*3600/Lf*gate[j]}
+   else ts[k]+=(Tz[j]-ts[k])*0.08;
+   swe[k]=Math.max(0,w-m)}}
+ return swe}
+
 /* map rendering */
 const CTX=$('map').getContext('2d');let IMG=null;
 const hex=h=>{h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))};
@@ -137,9 +162,20 @@ const ramp=f=>{f=Math.max(0,Math.min(1,f))*(RAMP.length-1);const i=Math.min(RAMP
 const ratio=T=>1+Math.min(0.4,Math.max(0,-(T??0))*0.07);
 function times(){return $('mode').value==='nc'?(NC.times||[]):(GR.times||[])}
 function setSlider(){const m=$('mode').value,T=times(),now=Date.now()/1000,s=$('slider');s.max=Math.max(0,T.length-1);s.value=m==='nc'?0:Math.max(0,T.findIndex(t=>t>=now-1800))}
-function drawMap(){if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols,N=R*C,mode=$('mode').value,T=times();if(!T.length){status('Nowcast not available',true);return}
+function drawStatic(mode,R,C,N,d,H,sh){const F=TER.forest;let swe=null,mx=8;
+ if(mode==='sun'){if(!TER.sun){status('Sun data could not be loaded',true);return}for(let k=0;k<N;k++)mx=Math.max(mx,TER.sun.h[k]);mx=Math.ceil(mx);$('sunmax').textContent=mx;$('sunmon').textContent=new Intl.DateTimeFormat('en-GB',{month:'long'}).format(new Date(2026,TER.sun.m-1,15))}
+ else{const key=mode+Math.round(Date.now()/600000);if(G.covKey!==key){G.cov=packMap(mode==='c24'?24:48);G.covKey=key}swe=G.cov}
+ const SR=['#2b2f36','#7a5a1e','#d99a1a','#ffd35a'].map(hex),sr=v=>{v=Math.max(0,Math.min(1,v))*(SR.length-1);const i=Math.min(SR.length-2,Math.floor(v)),w=v-i;return SR[i].map((x,q)=>x+(SR[i+1][q]-x)*w)};
+ for(let k=0;k<N;k++){const g=60+150*sh[k]+(H[k]-300)/1600*40,fo=F?F[k]:0;let r=g*(1-0.12*fo),gg=g*(1-0.04*fo),b=g*(1-0.1*fo);
+  if(swe){const v=swe[k];if(v>=2.5){const a=Math.min(1,0.55+v/40),c=v<10?[200,222,236]:[244,248,251];r=r*(1-a)+c[0]*a;gg=gg*(1-a)+c[1]*a;b=b*(1-a)+c[2]*a}else if(v>0.3){r=r*.6+154*.4;gg=gg*.6+179*.4;b=b*.6+196*.4}}
+  else{const c=sr(TER.sun.h[k]/mx);r=c[0]*(0.75+0.25*sh[k]);gg=c[1]*(0.75+0.25*sh[k]);b=c[2]*(0.75+0.25*sh[k])}
+  d[4*k]=r;d[4*k+1]=gg;d[4*k+2]=b;d[4*k+3]=255}
+ CTX.putImageData(IMG,0,0);G.static=mode;G.acc=null;
+ $('tlabel').textContent=mode==='sun'?'Clear-sky sun, '+$('sunmon').textContent:'White ground at '+fmtT.format(new Date(Date.now()+(mode==='c24'?24:48)*HR*1000));$('shift').textContent='';drawSections()}
+function drawMap(){G.static=null;if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols,N=R*C,mode=$('mode').value,T=times();if(!T.length){status('Nowcast not available',true);return}
  const ti=Math.min(+$('slider').value,T.length-1),t=T[ti];IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
- $('legH').hidden=mode==='24'||mode==='48';$('legS').hidden=!($('legH').hidden);
+ const cov=mode==='c24'||mode==='c48',sunM=mode==='sun';$('legH').hidden=mode==='24'||mode==='48'||cov||sunM;$('legS').hidden=!(mode==='24'||mode==='48');$('legC').hidden=!cov;$('legSun').hidden=!sunM;$('slider').disabled=cov||sunM;
+ if(cov||sunM){drawStatic(mode,R,C,N,d,H,sh);return}
  let acc=null,mx=1;if(mode==='24'||mode==='48'){acc=new Float32Array(N);const g0=gIdx(t);for(let gi=g0;gi<Math.min(GR.times.length,g0+ +mode);gi++){const f=fracFn(GR.times[gi]),TP=GR.tp[gi],ci=cIdx(GR.times[gi]),Tv=ci>=0?Y.C.Tm[ci]:null;
    for(let k=0;k<N;k++){const p=bil(TP,k);if(p>0.02){const fr=f(H[k],k);if(fr>0.01)acc[k]+=p*fr*ratio(Tv?Y.atZ(Tv,H[k]):0)}}}
   for(let k=0;k<N;k++)if(acc[k]>mx)mx=acc[k];mx=Math.max(5,Math.ceil(mx/5)*5);$('smax').textContent=mx}
@@ -162,7 +198,10 @@ function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs
   s+=`<rect x="${x-3}" y="${y-3}" width="6" height="6" fill="#fff" stroke="#1b242c"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6}" y="${y+4}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${T.toFixed(1)}°</text>`}
  $('ov').innerHTML=s}
 $('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
- const k=r*TER.cols+c,z=TER.H[k],p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
+ const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
+ if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
+ if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${su}`;return}
+ const p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
  $('readout').textContent=`${Math.round(z)} m · snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
 
 /* cross-sections */
