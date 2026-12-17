@@ -39,6 +39,9 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 #slider{flex:1 1 260px;padding:0;min-height:44px}#tlabel{font-weight:700;font-size:20px;min-width:9.5em}
 .mapbox{position:relative;width:100%;aspect-ratio:800/600;background:var(--panel);border-radius:6px;overflow:hidden}
 .mapbox canvas,.mapbox svg{position:absolute;inset:0;width:100%;height:100%}.mapbox canvas{image-rendering:auto}
+#zoomer{position:absolute;inset:0;transform-origin:0 0;will-change:transform}.mapbox{touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}.mapbox.zoomed{touch-action:none}.mapbox.drag{cursor:grabbing}
+.zbtn{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;z-index:3}.zbtn button{min-height:36px;width:36px;padding:0;font-size:20px;line-height:1;background:var(--bg);box-shadow:0 1px 4px #0003}
+.zhint{position:absolute;left:8px;bottom:8px;font-size:12px;background:color-mix(in srgb,var(--bg) 85%,transparent);padding:2px 7px;border-radius:4px;z-index:3;pointer-events:none}
 .readout{font-size:14px;color:var(--ink2);min-height:1.6em;margin-top:6px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2);margin-top:6px}.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
 .ramp{display:inline-block;width:140px;height:10px;border-radius:2px;vertical-align:middle;margin:0 6px;background:linear-gradient(90deg,#cce3fd,#84b9f3,#338ced,#1b64be,#0e3d7e)}
@@ -54,7 +57,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
     <label><input type="checkbox" id="adj" checked style="min-height:auto"> Use station-corrected snowline (off: C-LAEF snowfall limit)</label>
     <span class="sub" id="shift"></span>
   </div>
-  <div class="mapbox" id="mapbox"><canvas id="map" width="800" height="600"></canvas><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg></div>
+  <div class="mapbox" id="mapbox"><div id="zoomer"><canvas id="map" width="800" height="600"></canvas><img id="detail" alt="" style="position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:soft-light;opacity:0;pointer-events:none"><svg id="ov" viewBox="0 0 800 600" preserveAspectRatio="none"></svg></div><div class="zbtn"><button id="zin" title="Zoom in" aria-label="Zoom in">+</button><button id="zout" title="Zoom out" aria-label="Zoom out">−</button><button id="zres" title="Whole area" aria-label="Show whole area" style="font-size:15px">⤢</button></div><div class="zhint" id="zhint">Scroll or pinch to zoom · drag to move</div></div>
   <div class="readout" id="readout">Point at the map for details.</div>
   <div class="legend" id="legH"><span><i style="background:var(--rain)"></i>Rain</span><span><i style="background:var(--mix)"></i>Rain and snow</span><span><i style="background:var(--snow)"></i>Snow</span><span><i style="background:var(--ink);height:3px"></i>Snowline on the terrain</span><span>Stronger colour = heavier precipitation</span></div>
   <div class="legend" id="legC" hidden><span><i style="background:#f4f8fb;border:1px solid var(--rule)"></i>Closed snow cover (darker blue edge = thin)</span><span><i style="background:#9ab3c4"></i>Patchy, under 1 cm</span><span>Dots: observations the snow edge is built from (blue = snow, brown = bare; your reports, TAWES, sensors). Sunny slopes start with a higher edge, shady ones lower.</span><span>Starts from today's snow sensors; fresh snow from C-LAEF; melting by ground, air, rain and sun with terrain shade; less snow and sun on the ground in forest</span></div>
@@ -173,9 +176,9 @@ function drawStatic(mode,R,C,N,d,H,sh){const F=TER.forest;let swe=null,mx=8;
   d[4*k]=r;d[4*k+1]=gg;d[4*k+2]=b;d[4*k+3]=255}
  CTX.putImageData(IMG,0,0);G.static=mode;G.acc=null;
  $('tlabel').textContent=mode==='sun'?'Clear-sky sun, '+$('sunmon').textContent:(mode==='c0'?'White ground now':'White ground at '+fmtT.format(new Date(Date.now()+(mode==='c24'?24:48)*HR*1000)));$('shift').textContent='';drawSections();if(swe)drawEdgeObs()}
-function drawEdgeObs(){const SI=G.SI;if(!SI)return;const ov=$('ov');let g='';
+function drawEdgeObs(){const SI=G.SI;if(!SI)return;const ov=$('ov'),k=Math.min(2,800/($('mapbox').clientWidth||800))/ZM.z;let g='';
  for(const q of SI.pts){const x=(q.lon-TER.lon0)/(TER.lon1-TER.lon0)*800,y=(TER.lat1-q.lat)/(TER.lat1-TER.lat0)*600;if(x<0||x>800||y<0||y>600)continue;const lab=q.edge!=null?'white ≥ '+q.edge+' m':q.snow==='none'?'bare '+q.z+' m':q.snow==='patchy'?'patchy '+q.z+' m':'snow '+q.z+' m',col=q.edge!=null||q.snow!=='none'?'#0b6e8a':'#8a4b0b';
-  g+=`<g><circle cx="${x}" cy="${y}" r="6" fill="${col}" stroke="#fff" stroke-width="2"><title>${esc(q.src)}: ${lab}</title></circle><text x="${x}" y="${y}" dx="9" dy="-7" font-size="12" font-weight="600" fill="${col}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(lab)}</text></g>`}
+  g+=`<g><circle cx="${x}" cy="${y}" r="${6*k}" fill="${col}" stroke="#fff" stroke-width="${2*k}"><title>${esc(q.src)}: ${lab}</title></circle><text x="${x}" y="${y}" dx="${9*k}" dy="${-7*k}" font-size="${12*k}" font-weight="600" fill="${col}" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${esc(lab)}</text></g>`}
  ov.insertAdjacentHTML('beforeend',g)}
 function drawMap(){G.static=null;if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols,N=R*C,mode=$('mode').value,T=times();if(!T.length){status('Nowcast not available',true);return}
  const ti=Math.min(+$('slider').value,T.length-1),t=T[ti];IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
@@ -195,16 +198,17 @@ function drawMap(){G.static=null;if(!GR.times||!TER.H||!Y.C)return;const R=TER.r
  $('shift').textContent=ci>=0&&Y.C.cons[ci]!=null?`Snowline at Hollenstein ${Y.C.cons[ci]<ELEV?'down to the valley':Math.round(Y.C.cons[ci]/10)*10+' m'}`:'';
  drawSections()}
 const px=(lat,lon)=>[(lon-TER.lon0)/(TER.lon1-TER.lon0)*800,(TER.lat1-lat)/(TER.lat1-TER.lat0)*600];
-function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800)),fs=v=>(v*k).toFixed(1);const towns=[['Waidhofen',47.960,14.773],['Ybbsitz',47.948,14.890],['Opponitz',47.882,14.817],['Hollenstein',47.803,14.772],['Göstling',47.806,14.935],['Lunz',47.861,15.030],['Hochkar',47.717,14.913]];
- let s='';for(const key of ['A','B']){const L=G.sec[key],pl=L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ');s+=`<polyline points="${pl}" fill="none" stroke="#fff" stroke-width="4" opacity=".7"/><polyline points="${pl}" fill="none" stroke="#1b242c" stroke-width="1.6" stroke-dasharray="6 4"/>`;
-  const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(L.pts.at(-1)[0],L.pts.at(-1)[1]);for(const [x,y,l] of [[x0,y0,key],[x1,y1,key+'′']])s+=`<text x="${x+4}" y="${y-6}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${l}</text>`}
- for(const [n,la,lo] of towns){const [x,y]=px(la,lo);s+=`<circle cx="${x}" cy="${y}" r="${fs(3.5)}" fill="#1b242c" stroke="#fff" stroke-width="1.5"/><text x="${x+6*k}" y="${y+4*k}" font-size="${fs(13)}" font-weight="600" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(n)}</text>`}
+function drawOverlay(){const k=Math.min(2,800/($('mapbox').clientWidth||800))/ZM.z,fs=v=>(v*k).toFixed(1);const towns=[['Waidhofen',47.960,14.773],['Ybbsitz',47.948,14.890],['Opponitz',47.882,14.817],['Hollenstein',47.803,14.772],['Göstling',47.806,14.935],['Lunz',47.861,15.030],['Hochkar',47.717,14.913]];
+ let s='';for(const key of ['A','B']){const L=G.sec[key],pl=L.pts.map(p=>px(p[0],p[1]).join(',')).join(' ');s+=`<polyline points="${pl}" fill="none" stroke="#fff" stroke-width="${4*k}" opacity=".7"/><polyline points="${pl}" fill="none" stroke="#1b242c" stroke-width="${1.6*k}" stroke-dasharray="${6*k} ${4*k}"/>`;
+  const [x0,y0]=px(L.pts[0][0],L.pts[0][1]),[x1,y1]=px(L.pts.at(-1)[0],L.pts.at(-1)[1]);for(const [x,y,l] of [[x0,y0,key],[x1,y1,key+'′']])s+=`<text x="${x+4*k}" y="${y-6*k}" font-size="${fs(15)}" font-weight="700" fill="#1b242c" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${l}</text>`}
+ for(const [n,la,lo] of towns){const [x,y]=px(la,lo);s+=`<circle cx="${x}" cy="${y}" r="${fs(3.5)}" fill="#1b242c" stroke="#fff" stroke-width="${1.5*k}"/><text x="${x+6*k}" y="${y+4*k}" font-size="${fs(13)}" font-weight="600" fill="#1b242c" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${esc(n)}</text>`}
  for(const st of [...(D.st||[]),...(D.tawes||[]).filter(t=>!t.lawis)]){if(st.lat<TER.lat0||st.lat>TER.lat1||st.lon<TER.lon0||st.lon>TER.lon1||st.p.TA==null)continue;const [x,y]=px(st.lat,st.lon),T=st.p.TA-273.15;
-  s+=`<rect x="${x-3}" y="${y-3}" width="6" height="6" fill="#fff" stroke="#1b242c"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6}" y="${y+4}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="3" paint-order="stroke">${T.toFixed(1)}°</text>`}
- $('ov').innerHTML=s}
-$('mapbox').addEventListener('pointermove',e=>{if(!G.fr)return;const b=$('mapbox').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
+  s+=`<rect x="${x-3*k}" y="${y-3*k}" width="${6*k}" height="${6*k}" fill="#fff" stroke="#1b242c" stroke-width="${k}"><title>${esc(st.name)} ${st.z} m: ${T.toFixed(1)} °C</title></rect><text x="${x-6*k}" y="${y+4*k}" text-anchor="end" font-size="${fs(11)}" fill="#1b242c" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${T.toFixed(1)}°</text>`}
+ $('ov').innerHTML=s;if(G.static&&G.static!=='sun'&&G.SI)drawEdgeObs()}
+$('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b=$('map').getBoundingClientRect(),c=Math.floor((e.clientX-b.left)/b.width*TER.cols),r=Math.floor((e.clientY-b.top)/b.height*TER.rows);if(c<0||r<0||c>=TER.cols||r>=TER.rows)return;
  const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
  if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
+ if(!G.fr||!G.static&&!Y.C){$('readout').textContent=`${Math.round(z)} m · ${fo}${su}`;return}
  if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${su}`;return}
  const p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
  $('readout').textContent=`${Math.round(z)} m · snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
@@ -258,7 +262,24 @@ async function init(){try{
 let raf=0;const redraw=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(drawMap)};
 $('slider').addEventListener('input',redraw);$('mode').addEventListener('change',()=>{setSlider();redraw()});$('adj').addEventListener('change',redraw);$('secModel').addEventListener('change',drawSections);
 let timer=null;$('play').addEventListener('click',()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶';return}$('play').textContent='❚❚';timer=setInterval(()=>{const s=$('slider');s.value=(+s.value+1)%(+s.max+1);drawMap()},700)});
-const ro=new ResizeObserver(()=>{drawSections();if(G.sec&&TER.H)drawOverlay()});ro.observe($('secA'));
+/* zoom and pan: wheel or pinch to zoom, drag to move, double-click to zoom in */
+const ZM={z:1,x:0,y:0,drag:false,pts:new Map()};
+function zApply(redrawOv=true){const b=$('mapbox'),W=b.clientWidth,H=b.clientHeight;ZM.z=Math.max(1,Math.min(12,ZM.z));ZM.x=Math.min(0,Math.max(W-W*ZM.z,ZM.x));ZM.y=Math.min(0,Math.max(H-H*ZM.z,ZM.y));
+ $('zoomer').style.transform=`translate(${ZM.x}px,${ZM.y}px) scale(${ZM.z})`;const dt=$('detail');if(ZM.z>1.3&&!dt.src)dt.src='data/detail.png';dt.style.opacity=Math.max(0,Math.min(0.95,(ZM.z-1.2)/1.5)).toFixed(2);b.classList.toggle('zoomed',ZM.z>1.01);$('zhint').hidden=ZM.z>1.01;
+ if(redrawOv&&G.sec&&TER.H){cancelAnimationFrame(ZM.raf);ZM.raf=requestAnimationFrame(drawOverlay)}}
+function zAt(f,cx,cy){const nz=Math.max(1,Math.min(12,ZM.z*f)),k=nz/ZM.z;ZM.x=cx-(cx-ZM.x)*k;ZM.y=cy-(cy-ZM.y)*k;ZM.z=nz;zApply()}
+{const b=$('mapbox'),loc=e=>{const r=b.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+ b.addEventListener('wheel',e=>{if(ZM.z<=1.001&&e.deltaY>0)return;e.preventDefault();const [x,y]=loc(e);zAt(Math.exp(-e.deltaY*(e.deltaMode===1?0.05:0.0018)),x,y)},{passive:false});
+ b.addEventListener('dblclick',e=>{if(e.target.closest('.zbtn'))return;const [x,y]=loc(e);zAt(e.shiftKey?0.5:2,x,y)});
+ b.addEventListener('pointerdown',e=>{if(e.target.closest('.zbtn'))return;ZM.pts.set(e.pointerId,loc(e));if(ZM.pts.size===2||(ZM.z>1.01&&ZM.pts.size===1)){b.setPointerCapture(e.pointerId);ZM.drag=true;b.classList.add('drag')}
+  if(ZM.pts.size===2){const [p,q]=[...ZM.pts.values()];ZM.d0=Math.hypot(p[0]-q[0],p[1]-q[1]);ZM.z0=ZM.z}});
+ b.addEventListener('pointermove',e=>{if(!ZM.pts.has(e.pointerId))return;const prev=ZM.pts.get(e.pointerId),cur=loc(e);ZM.pts.set(e.pointerId,cur);if(!ZM.drag)return;
+  if(ZM.pts.size===2){const [p,q]=[...ZM.pts.values()],d=Math.hypot(p[0]-q[0],p[1]-q[1]),mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2;ZM.x+=(cur[0]-prev[0])/2;ZM.y+=(cur[1]-prev[1])/2;zAt(ZM.z0*d/ZM.d0/ZM.z,mx,my)}
+  else{ZM.x+=cur[0]-prev[0];ZM.y+=cur[1]-prev[1];zApply(false)}});
+ const up=e=>{ZM.pts.delete(e.pointerId);if(ZM.pts.size<2)ZM.d0=null;if(!ZM.pts.size){ZM.drag=false;b.classList.remove('drag')}else if(ZM.pts.size===1&&ZM.z<=1.01){ZM.drag=false;b.classList.remove('drag')}};
+ b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up);
+ const ctr=f=>{const r=b.getBoundingClientRect();zAt(f,r.width/2,r.height/2)};$('zin').onclick=()=>ctr(2);$('zout').onclick=()=>ctr(.5);$('zres').onclick=()=>{ZM.z=1;ZM.x=0;ZM.y=0;zApply()}}
+const ro=new ResizeObserver(()=>{drawSections();zApply()});ro.observe($("secA"));ro.observe($("mapbox"));
 init();
 }
 </script>
