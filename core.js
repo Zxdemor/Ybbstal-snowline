@@ -121,7 +121,7 @@ Y.zeroLine = T => { for (let k = T.length - 2; k >= 0; k--) if (T[k] > 0 && T[k 
 const D = Y.D = {};
 const PLV = []; for (const L of Y.LEVELS) PLV.push('temperature_' + L + 'hPa', 'relative_humidity_' + L + 'hPa', 'geopotential_height_' + L + 'hPa');
 Y.PLV = PLV;
-Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', 'soil_temperature_6cm', 'direct_radiation', 'diffuse_radiation', ...PLV];
+Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', 'soil_temperature_6cm', 'soil_temperature_18cm', 'cloud_cover', 'direct_radiation', 'diffuse_radiation', ...PLV];
   D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, {cache: 'det', maxAge: 900})).hourly };
 Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson', 2, {timeout: 15000});
   for (const reg in Y.EXTRA) { try { const g2 = await Y.getJSON(`https://lawinen.at/smet/${reg}/stations_${reg}.geojson`, 2, {timeout: 15000}); gj.features.push(...g2.features.filter(f => Y.EXTRA[reg].includes(f.properties.shortName))) } catch (e) {} }
@@ -154,8 +154,10 @@ Y.loadTawes = async () => { const j = await Y.getJSON(`https://dataset.api.hub.g
 Y.loadEco = async () => { const list = Y.store.get('ecowitt', []), enc = encodeURIComponent;
   const f = d => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'}).format(d);
   D.eco = await Promise.all(list.map(async (e, i) => { const base = `application_key=${enc(e.app)}&api_key=${enc(e.api)}&mac=${enc(e.mac)}`, out = {...e, idx: i};
-    try { const j = await Y.getJSON(`https://api.ecowitt.net/api/v3/device/real_time?${base}&call_back=outdoor&temp_unitid=1`, 1, {timeout: 15000});
-      if (j.code !== 0) return {...out, err: j.msg || 'error'}; const o = j.data.outdoor; Object.assign(out, {T: +o.temperature.value, RH: +o.humidity.value, t: +o.temperature.time}) }
+    try { const j = await Y.getJSON(`https://api.ecowitt.net/api/v3/device/real_time?${base}&call_back=all&temp_unitid=1`, 1, {timeout: 15000});
+      if (j.code !== 0) return {...out, err: j.msg || 'error'}; const o = j.data.outdoor; Object.assign(out, {T: +o.temperature.value, RH: +o.humidity.value, t: +o.temperature.time});
+      // every other temperature sensor on this station (e.g. soil probes on extra channels), for the soil settings
+      out.temps = {}; for (const k in j.data) { const v = j.data[k]?.temperature?.value ?? j.data[k]?.soiltemp?.value ?? j.data[k]?.soil_temperature?.value; if (k !== 'outdoor' && k !== 'indoor' && v != null && v !== '' && isFinite(+v)) out.temps[k] = +v } }
     catch (err) { return {...out, err: err.message} }
     try { const j = await Y.getJSON(`https://api.ecowitt.net/api/v3/device/history?${base}&start_date=${enc(f(new Date(Date.now() - 14 * 3600e3)))}&end_date=${enc(f(new Date()))}&cycle_type=5min&call_back=outdoor.temperature,outdoor.humidity&temp_unitid=1`, 1, {timeout: 20000});
       const tl = j.data?.outdoor?.temperature?.list, hl = j.data?.outdoor?.humidity?.list;
@@ -241,43 +243,115 @@ Y.sunFactor = (z, exp, t) => { const S = D.sun; if (!S) return exp === 'north' ?
 Y.dewpoint = (T, RH) => { const g = Math.log(Math.max(1, RH) / 100) + 17.62 * T / (243.12 + T); return 243.12 * g / (17.62 - g) };
 Y.PB = []; for (let z = 300; z <= 2000; z += 50) Y.PB.push(z);
 Y.EXPS = ['open', 'north', 'south'];
-Y.initSnow = () => { // snow depth (cm) by height now: stations with snow sensors, plus the village from your latest report or setting
-  const pts = [], now = Date.now() / 1000;
-  for (const id of ['OTLA2', 'KOHO2', 'NSCH2', 'HOSO2', 'PALF2']) { const s = D.hs?.[id], st = (D.st || []).find(x => x.id === id); if (s && s.length && st && now - s.at(-1)[0] < 6 * 3600) pts.push({z: st.z, hs: s.at(-1)[1] * 100}) }
-  let v = Y.S.villageSnow || 0; const rep = (Y.store.get('obslog', []) || []).filter(o => o.place === 'Hollenstein village').at(-1);
-  if (rep && now - Date.parse(rep.time_utc) / 1000 < 36 * 3600) v = rep.depth_cm !== '' && rep.depth_cm != null ? +rep.depth_cm : rep.ground === 'closed' ? Math.max(v, 5) : rep.ground === 'patchy' ? 1 : 0;
-  pts.push({z: Y.ELEV, hs: v}); pts.sort((a, b) => a.z - b.z);
-  const slope = rep && now - Date.parse(rep.time_utc) / 1000 < 36 * 3600 && rep.slope_snow_m !== '' && rep.slope_snow_m != null ? +rep.slope_snow_m : null;
-  const f = z => { if (z <= pts[0].z) return z < pts[0].z - 100 ? 0 : pts[0].hs; for (let k = 1; k < pts.length; k++) if (z <= pts[k].z) { const a = pts[k - 1], b = pts[k]; return a.hs + (b.hs - a.hs) * (z - a.z) / (b.z - a.z) } return pts.at(-1).hs };
-  return z => slope && z >= slope ? Math.max(3, f(z)) : f(z) };
+/* Places for reports and observations (height = valley floor there; "other" lets you give your own) */
+Y.PLACES = [
+  {id: 'village', name: 'Hollenstein village', lat: 47.803, lon: 14.772, z: 460},
+  {id: 'waldesruh', name: 'Hotel Waldesruh webcam (Göstling–Lunz)', lat: 47.8266, lon: 14.9971, z: 560},
+  {id: 'goestling', name: 'Göstling', lat: 47.806, lon: 14.935, z: 530},
+  {id: 'lunz', name: 'Lunz am See', lat: 47.861, lon: 15.031, z: 600},
+  {id: 'opponitz', name: 'Opponitz', lat: 47.882, lon: 14.817, z: 410},
+  {id: 'ybbsitz', name: 'Ybbsitz', lat: 47.948, lon: 14.894, z: 410},
+  {id: 'waidhofen', name: 'Waidhofen', lat: 47.960, lon: 14.773, z: 360},
+  {id: 'stgeorgen', name: 'St. Georgen am Reith', lat: 47.840, lon: 14.860, z: 640}];
+Y.placeOf = o => { if (o.place === 'Hollenstein village') return Y.PLACES[0]; const p = Y.PLACES.find(x => x.name === o.place || x.id === o.place_id);
+  if (p) return {...p, z: o.height_m !== '' && o.height_m != null && +o.height_m > 0 ? +o.height_m : p.z};
+  if (+o.lat && +o.lon) return {lat: +o.lat, lon: +o.lon, z: +o.height_m || null, name: o.place};
+  return +o.height_m ? {...Y.PLACES[0], z: +o.height_m, name: o.place} : null };   // other place without coordinates: near the village
+Y.kmBetween = (a, b, c, d) => Math.hypot((a - c) * 111.2, (b - d) * 111.2 * Math.cos(47.83 * Math.PI / 180));
+
+/* Snow on the ground now. Two parts:
+   1) depth above the snow edge from the snow sensors (Königsberg, Neuhaus, Hochkar, Palfau, Lackenhof),
+   2) the snow edge itself, which is not only a matter of height: every observation (your reports, webcam reports,
+      TAWES snow depth at Lunz, sensors reporting 0) says "snow here at this height" or "bare here", and these are
+      spread over the map, strongest nearby and fading out over ~10 km. Sunny slopes start with a higher edge, shady ones lower. */
+Y.snowInit = () => {
+  const now = Date.now() / 1000, recent = o => now - Date.parse(o.time_utc) / 1000 < 36 * 3600, prof = [], obs = [];
+  for (const id of ['OTLA2', 'KOHO2', 'NSCH2', 'HOSO2', 'PALF2']) { const s = D.hs?.[id], st = (D.st || []).find(x => x.id === id);
+    if (!(s && s.length && st && now - s.at(-1)[0] < 6 * 3600)) continue; const hs = s.at(-1)[1] * 100;
+    if (hs >= 1) prof.push({z: st.z, hs}); obs.push({lat: st.lat, lon: st.lon, z: st.z, snow: hs >= 1 ? 'closed' : 'none', src: st.name}) }
+  prof.sort((a, b) => a.z - b.z);
+  for (const t of D.tawes || []) if (t.p?.HS != null && t.lat != null) obs.push({lat: t.lat, lon: t.lon, z: t.z, snow: t.p.HS >= 0.01 ? 'closed' : 'none', src: t.name + ' (TAWES)'});
+  const reps = (Y.store.get('obslog', []) || []).filter(recent).slice(-30);
+  let villageRep = false;
+  for (const o of reps) { const p = Y.placeOf(o); if (!p || !p.z) continue; if (p.id === 'village') villageRep = true;
+    if (o.ground) obs.push({lat: p.lat, lon: p.lon, z: p.z, snow: o.ground, depth: o.depth_cm, src: 'report ' + (p.name || '')});
+    if (o.slope_snow_m !== '' && o.slope_snow_m != null && +o.slope_snow_m > 0) obs.push({lat: p.lat, lon: p.lon, edge: +o.slope_snow_m, src: 'report slopes ' + (p.name || '')}) }
+  if (!villageRep && Y.S.villageSnow > 0) obs.push({lat: Y.LAT, lon: Y.LON, z: Y.ELEV, snow: 'closed', depth: Y.S.villageSnow, src: 'setting'});
+  // default edge where nothing is known: halfway between the village floor and the lowest sensor with snow
+  const zs1 = prof.length ? prof[0].z : 1000, E0 = prof.length ? (Y.ELEV + zs1) / 2 : 2500;
+  // each observation -> an edge height there (later observations of the same place win because they come last with equal weight... keep the newest)
+  const pts = []; for (const o of obs) { let E;
+    if (o.edge != null) E = o.edge; else if (o.snow === 'patchy') E = o.z; else if (o.snow === 'closed') E = Math.min(E0, o.z - 50); else E = Math.max(E0, o.z + 50);
+    const same = pts.findIndex(q => Y.kmBetween(q.lat, q.lon, o.lat, o.lon) < 0.5 && (q.edge != null) === (o.edge != null)); const r = {...o, E};
+    if (same >= 0) pts[same] = r; else pts.push(r) }
+  // edge where it is seen directly (reports of the edge, patchy snow) spreads out as a value; "snow here" / "bare here" are limits:
+  // the edge must be below a place with snow and above a bare place, enforced fully at the place and fading out over ~5–10 km
+  const vals = pts.filter(q => q.edge != null || q.snow === 'patchy'), lims = pts.filter(q => !(q.edge != null || q.snow === 'patchy'));
+  const base = (lat, lon) => { let sw = 0.05, sd = 0; for (const q of vals) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 1 / (1 + (d / 5) ** 2); sw += w; sd += w * (q.E - E0) } let E = E0 + sd / sw;
+    for (const q of lims) { const w = 1 / (1 + (Y.kmBetween(lat, lon, q.lat, q.lon) / 4) ** 2); if (q.snow === 'none') { if (E < q.z + 50) E += w * (q.z + 50 - E) } else if (E > q.z - 50) E -= w * (E - (q.z - 50)) }
+    return E };
+  const delta = (lat, lon) => base(lat, lon) - E0;
+  // depth at height z for a local edge E: ramp from 0 at the edge to the sensor profile
+  const depth = (z, E) => { if (z < E || !prof.length) return 0; const zz = Math.max(z, prof[0].z), above = prof.find(q => q.z >= zz), below = prof.filter(q => q.z <= zz).at(-1);
+    const full = !above ? prof.at(-1).hs : !below || below === above ? above.hs : below.hs + (above.hs - below.hs) * (zz - below.z) / (above.z - below.z);
+    const top = Math.max(E + 150, prof[0].z); return Math.max(1, full * Math.min(1, (z - E) / (top - E))) };   // thin near the edge, full depth 150 m above it (or at the lowest sensor)
+  // sunny slopes lose snow first: edge raised by up to 300 m on south slopes, lowered by up to 150 m in shade (rel = direct sun relative to flat land)
+  // (relative to open flat land this month, so that a reported edge means the edge on ordinary open slopes)
+  const relOpen = Y.sunFactor(1000, 'open')[0] || 1, expShift = rel => Math.max(-150, Math.min(300, 220 * (rel - relOpen)));
+  return Y.SI = {E0, pts, delta, depth, expShift, edgeAt: (lat, lon, rel = 1) => E0 + delta(lat, lon) + expShift(rel)} };
+
+/* your own soil sensors (Ecowitt channels chosen in the settings) */
+Y.soilObs = () => { const m = Y.store.get('soilmap', null); if (!m) return null; const e = (D.eco || [])[m.i]; if (!e || !e.temps) return null;
+  const a = e.temps[m.k5], b = e.temps[m.k15]; return a == null && b == null ? null : {t5: a ?? b, t15: b ?? a, t: e.t} };
+
+/* Energy balance of the snow for one hour, W/m2 -> mm of melt; same code for the forecast page and the map.
+   Sky long-wave from air temperature, humidity and cloud (Brutsaert); slopes see part terrain (at air temperature) instead of sky.
+   Turbulent heat: sensible plus condensation/evaporation, 4.6 W/m2 per K of (T + 0.7 x dew point).
+   Snow surface at 0 °C when melting; energy deficits build up "cold content" that must be paid back before melting starts. */
+const SB = 5.67e-8, Lf = 334000;
+Y.bandAir = (Ta, RH, cloud) => { const T = Ta + 273.15, e = RH / 100 * 6.112 * Math.exp(17.62 * Ta / (243.12 + Ta)), ec = 1.24 * Math.pow(e / T, 1 / 7), c = Math.max(0, Math.min(1, cloud / 100)),
+  eps = ec + (1 - ec) * 0.95 * c * c, sT4 = SB * T ** 4, Td = Y.dewpoint(Ta, RH); return {Ta, sky: eps * sT4, ter: sT4, turb: 4.6 * (Ta + 0.7 * Td)} };
+Y.snowStep = (st, A, sn, rn, swIn, svf, fo, Tdeep) => {
+  // st: {swe, cc, ts, age, hs}; A: bandAir(); sn, rn: snow and rain (mm); swIn: sun reaching this point (W/m2); fo: forest share; Tdeep: soil at ~15 cm
+  const Cg = 1.0e5; if (sn >= 0.5) st.age = 0; else st.age += 1 / 24;
+  let w = st.swe + sn, melt = 0;
+  if (sn > 0) { st.cc += sn * 2100 * Math.max(0, -A.Ta) / Lf; st.hs += sn * (1 + Math.min(0.4, Math.max(0, -A.Ta) * 0.07)) }
+  if (w > 0) {
+    if (st.ts > 0) { const mg = Math.min(w, Cg * st.ts / Lf); melt += mg; st.ts -= mg * Lf / Cg }            // warm top soil melts the first snow from below
+    const alb0 = 0.5 + 0.35 * Math.exp(-st.age / 3), alb = 0.2 + (alb0 - 0.2) * Math.min(1, w / 15);    // thin snow is patchy and darker
+    const lwIn = (1 - fo) * (svf * A.sky + (1 - svf) * A.ter) + fo * A.ter;                               // forest canopy radiates like the air
+    const G = 0.8 * Math.max(0, Tdeep ?? 1) / 0.15;                                                        // heat from deeper soil
+    const Q = (1 - alb) * swIn * (1 - 0.7 * fo) + lwIn - 315.6 + A.turb * (1 - 0.5 * fo) + G + (A.Ta > 0 ? rn * 4.18 * A.Ta / 3.6 : 0);
+    let E = Q * 3600 / Lf;                                                                                  // mm of melt-equivalent
+    if (E < 0) st.cc = Math.min(st.cc - E, w * 0.06); else { const pay = Math.min(st.cc, E); st.cc -= pay; melt += E - pay }
+  } else { st.ts += (A.Ta - st.ts) * 0.08; st.cc = 0 }
+  const w1 = Math.max(0, w - melt), melted = w - w1;
+  if (w > 0) st.hs *= 1 - melted / w; st.hs *= 1 - (0.0008 + 0.003 * Math.exp(-st.age / 1.5)); st.swe = w1; st.hs = Math.max(st.hs, w1 / 4); if (w1 <= 0) { st.hs = 0; st.cc = 0 }
+  return melted };
+
+Y.PB = []; for (let z = 300; z <= 2000; z += 50) Y.PB.push(z);
+Y.EXPS = ['open', 'north', 'south'];
 Y.pack = (hours = 72) => {
   const c = Y.C, h = D.det, T = c.times, i0 = T.findIndex(t => t >= c.now); if (i0 < 0) return null;
   const med = n => T.map((t, i) => Y.median(Y.MODELS.map(m => h[n + '_' + m.id]?.[i])));
-  const dir = med('direct_radiation'), dif = med('diffuse_radiation'), soil = med('soil_temperature_6cm');
-  const hs0 = Y.initSnow(), nb = Y.PB.length, nE = Y.EXPS.length, nT = Math.min(hours, T.length - i0);
+  const dir = med('direct_radiation'), dif = med('diffuse_radiation'), soil = med('soil_temperature_6cm'), soil18 = med('soil_temperature_18cm'), cloud = med('cloud_cover');
+  const SI = Y.snowInit(), dV = SI.delta(Y.LAT, Y.LON), nb = Y.PB.length, nE = Y.EXPS.length, nT = Math.min(hours, T.length - i0);
   const tmean = z => { const v = []; for (let i = Math.max(0, i0 - 24); i < i0; i++) { const x = Y.tempAt(z, i); if (x != null) v.push(x) } return v.length ? v.reduce((a, b) => a + b) / v.length : Y.tempAt(z, i0) };
-  const t460 = tmean(Y.ELEV), ts0 = soil[i0] ?? soil.find(x => x != null) ?? 2;
-  const out = {times: T.slice(i0, i0 + nT), swe: [], hs: [], gain: [], snowing: [], accum: [], cover: {}};
-  const Cg = 1.0e5, Lf = 334000;
+  // soil: model values, shifted to your sensors when you have them
+  const so = Y.soilObs(), m6 = soil[i0] ?? soil.find(x => x != null) ?? 2, m18 = soil18[i0] ?? soil18.find(x => x != null) ?? m6;
+  const off6 = so ? so.t5 - m6 : 0, off18 = so ? so.t15 - m18 : 0, t460 = tmean(Y.ELEV);
+  const out = {times: T.slice(i0, i0 + nT), swe: [], hs: [], gain: [], accum: [], cover: {}, edge: {}, soil: {m6, m18, obs: so}};
+  // air at each band and hour, computed once
+  const AIR = Y.PB.map(z => out.times.map((t, k) => { const i = i0 + k, Ta = Y.tempAt(z, i) ?? 0, RH = c.Rm?.[i] ? Y.atZ(c.Rm[i], z) : 90; return Y.bandAir(Ta, RH, cloud[i] ?? 70) }));
   for (let e = 0; e < nE; e++) { const exp = Y.EXPS[e]; out.swe[e] = []; out.hs[e] = []; out.gain[e] = [];
-    for (let b = 0; b < nb; b++) { const z = Y.PB[b], [fd, svf] = Y.sunFactor(z, exp, c.now);
-      let hsn = hs0(z), swe = hsn * 2.5, G = [], ts = ts0 + 0.6 * ((tmean(z) ?? t460) - t460), age = 3; const S = [], H = [];
-      for (let k = 0; k < nT; k++) { const i = i0 + k, Ta = Y.tempAt(z, i) ?? 0, P = c.prec[i] ?? 0, f = Y.snowFrac(z, i), sn = P * f, rn = P - sn;
-        if (sn >= 0.5) age = 0; else age += 1 / 24;
-        let m = 0;
-        if (swe + sn > 0) { if (ts > 0) { const mg = Math.min(swe + sn, Cg * ts / Lf); m += mg; ts -= mg * Lf / Cg } m += 0.02; }   // warm ground, then ground heat flux
-        else ts += (Ta - ts) * (1 - Math.exp(-1 / 12));                                                                          // bare ground follows the air
-        // warm air: sensible heat plus condensation (moist air) or minus evaporation (dry air): Teff = T + 0.7 x dew point
-        const RH = c.Rm?.[i] ? Y.atZ(c.Rm[i], z) : 90, Td = Y.dewpoint(Ta, RH), Teff = Ta + 0.7 * Td;
-        if (Teff > 0) m += 0.05 * Teff; if (Ta > 0) m += rn * 4.18 * Ta / 334;                                                     // air and rain
-        const alb = 0.65 + 0.2 * Math.exp(-age / 5), rad = (1 - alb) * ((dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf);
-        m += rad * 3600 / Lf * Math.max(0, Math.min(1, (Ta + 4) / 4));                                                           // sun, less in cold air
-        const swe1 = Math.max(0, swe + sn - m), melted = swe + sn - swe1;
-        hsn += sn * (1 + Math.min(0.4, Math.max(0, -Ta) * 0.07)); if (swe + sn > 0) hsn *= 1 - melted / (swe + sn); hsn *= 1 - (0.0008 + 0.003 * Math.exp(-age / 1.5));   // settling: fast in fresh snow, slow in old snow
-         swe = swe1; hsn = Math.max(hsn, swe / 4);
-        if (swe <= 0) hsn = 0; G.push(sn >= 0.1 && f >= 0.5 && melted < sn); S.push(swe); H.push(hsn) }
+    const [fd0] = Y.sunFactor(1000, exp, c.now); out.edge[exp] = SI.E0 + dV + SI.expShift(fd0);
+    for (let b = 0; b < nb; b++) { const z = Y.PB[b], [fd, svf] = Y.sunFactor(z, exp, c.now), E = SI.E0 + dV + SI.expShift(fd), hs = SI.depth(z, E);
+      const dz = (tmean(z) ?? t460) - t460, st = {swe: hs * 2.5, hs, cc: hs * 2.5 * 0.01, ts: m6 + off6 + 0.6 * dz, age: 3}, Tdeep = m18 + off18 + 0.6 * dz;
+      const S = [], H = [], G = [];
+      for (let k = 0; k < nT; k++) { const i = i0 + k, P = c.prec[i] ?? 0, f = Y.snowFrac(z, i), sn = P * f, rn = P - sn;
+        const melted = Y.snowStep(st, AIR[b][k], sn, rn, (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, Tdeep);
+        G.push(sn >= 0.1 && f >= 0.5 && melted < sn); S.push(st.swe); H.push(st.hs) }
       out.swe[e].push(S); out.hs[e].push(H); out.gain[e].push(G) } }
-  // lines: lowest height of a closed cover reaching down from the top; accumulation only where it is snowing
   const line = (e, k, thr, needSnow) => { let low = null; for (let b = nb - 1; b >= 0; b--) { const ok = out.swe[e][b][k] >= thr && (!needSnow || out.gain[e][b][k]); if (!ok) break; low = Y.PB[b] } return low };
   for (let e = 0; e < nE; e++) out.cover[Y.EXPS[e]] = out.times.map((t, k) => line(e, k, 2.5, false));
   out.accum = out.times.map((t, k) => line(0, k, 0.5, true));
