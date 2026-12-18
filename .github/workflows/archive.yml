@@ -33,6 +33,15 @@ jobs:
           if [ "$H" = "01" ] || [ "$H" = "13" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             mkdir -p /tmp/out/latest && node scripts/snowhist.mjs /tmp/out/latest
           fi
+      - name: Satellite correction (Sentinel-2, needs the CDSE secrets)
+        continue-on-error: true
+        env:
+          CDSE_CLIENT_ID: ${{ secrets.CDSE_CLIENT_ID }}
+          CDSE_CLIENT_SECRET: ${{ secrets.CDSE_CLIENT_SECRET }}
+        run: |
+          if [ -f /tmp/out/latest/snowstate.json ]; then
+            pip install -q numpy pillow && python scripts/satellite.py /tmp/out/latest
+          fi
       - name: Commit to the "archive" branch
         run: |
           git config user.name "github-actions[bot]"
