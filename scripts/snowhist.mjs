@@ -59,7 +59,9 @@ const series = {};   // per observation point: model mean at the observation tim
 const record = (o, val) => { const k = o.name; (series[k] ??= {name: o.name, z: o.z, use: o.use, lat: o.lat, lon: o.lon, t: [], obs: [], model: []}); series[k].t.push(o.t); series[k].obs.push(Math.round(o.hs)); series[k].model.push(Math.round(val)) };
 const seen = new Set(), obsAt = {}; for (const o of obs) (obsAt[Math.round(o.t / HR) * HR] ??= []).push(o);
 const neff = () => { const s = runs.reduce((a, r) => a + r.w, 0), s2 = runs.reduce((a, r) => a + r.w * r.w, 0); return s * s / s2 };
+const snaps = [];   // daily snapshot of water in the snow per exposure and band at 10 UTC (Sentinel-2 passes around 10 UTC)
 for (let i = 0; i <= iEnd; i++) { for (const r of runs) step(r, i);
+  if (T[i] % 86400 === 10 * HR && T[i] > now - 13 * 86400) { const Wt = runs.reduce((a, r) => a + r.w, 0); snaps.push({t: T[i], swe: E.map((e, ei) => B.map((z, b) => +(runs.reduce((a, r) => a + r.w * r.st[ei][b].swe, 0) / Wt).toFixed(1)))}) }
   const os = obsAt[T[i]]; if (!os) continue;
   for (const o of os) { if (o.use !== 'fit' || seen.has(o.name)) continue; seen.add(o.name);
     for (const r of runs) { const m = hsAt(r, o.z); if (Math.abs(m - o.hs) < 3 + 0.15 * o.hs) continue;
@@ -84,7 +86,7 @@ try { const q = checks.map(s => `lat_lon=${s.lat},${s.lon}`).join('&');
   const j = await Y.getJSON(`https://dataset.api.hub.geosphere.at/v1/timeseries/historical/snowgrid_cl-v2-1d-1km?parameters=snow_depth&${q}&start=${start}&end=${end}`, 3, {timeout: 60000});
   checks.forEach((s, k) => { const dat = j.features[k].properties.parameters.snow_depth.data, ts = j.timestamps.map(x => Date.parse(x) / 1000);
     s.snowgrid = s.t.map(t => { const n = ts.findIndex(x => Math.abs(x + 6 * HR - t) < 13 * HR); return n >= 0 && dat[n] != null ? Math.round(dat[n] * 100) : null }) }) } catch (e) { console.log('snowgrid failed', e.message) }
-const res = {t: T[iEnd], made: Math.round(now), bands: B, exps: E, state,
+const res = {t: T[iEnd], made: Math.round(now), bands: B, exps: E, state, snaps,
   corr: {snowfallValley: +mean(r => r.fpv).toFixed(2), snowfallMountain: +mean(r => r.fpm).toFixed(2), tempValley: +mean(r => r.dTv).toFixed(2), tempMountain: +mean(r => r.dTm).toFixed(2), melt: +mean(r => r.km).toFixed(2), runs: NP, used: Math.round(neff())},
   stations: Object.values(series).map(s => ({...s, t: s.t.slice(-21), obs: s.obs.slice(-21), model: s.model.slice(-21), snowgrid: s.snowgrid?.slice(-21)}))};
 fs.mkdirSync(out, {recursive: true}); fs.writeFileSync(path.join(out, 'snowstate.json'), JSON.stringify(res));
