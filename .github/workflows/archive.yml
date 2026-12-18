@@ -23,6 +23,16 @@ jobs:
           python-version: "3.12"
       - name: Download forecasts and station data
         run: python scripts/archive.py /tmp/out
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Snow history (01 and 13 UTC, or when started by hand)
+        continue-on-error: true      # the archive is still saved if this step fails
+        run: |
+          H=$(date -u +%H)
+          if [ "$H" = "01" ] || [ "$H" = "13" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mkdir -p /tmp/out/latest && node scripts/snowhist.mjs /tmp/out/latest
+          fi
       - name: Commit to the "archive" branch
         run: |
           git config user.name "github-actions[bot]"
