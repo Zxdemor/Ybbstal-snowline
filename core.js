@@ -121,12 +121,13 @@ Y.zeroLine = T => { for (let k = T.length - 2; k >= 0; k--) if (T[k] > 0 && T[k 
 const D = Y.D = {};
 const PLV = []; for (const L of Y.LEVELS) PLV.push('temperature_' + L + 'hPa', 'relative_humidity_' + L + 'hPa', 'geopotential_height_' + L + 'hPa');
 Y.PLV = PLV;
+Y.OPT = {pastDays: 1, stationFile: 0};   // the GitHub snow-history job asks for weeks of past data and the stations' season files
 Y.loadDet = async () => { const v = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'snowfall_height', 'wind_speed_850hPa', 'soil_temperature_6cm', 'soil_temperature_18cm', 'cloud_cover', 'direct_radiation', 'diffuse_radiation', ...PLV];
-  D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=1&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, {cache: 'det', maxAge: 900})).hourly };
+  D.det = (await Y.getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${Y.LAT}&longitude=${Y.LON}&elevation=${Y.ELEV}&past_days=${Y.OPT.pastDays}&forecast_days=4&timeformat=unixtime&wind_speed_unit=ms&models=${Y.MODELS.map(m => m.id).join(',')}&hourly=${v.join(',')}`, 3, Y.OPT.pastDays > 1 ? {timeout: 120000} : {cache: 'det', maxAge: 900})).hourly };
 Y.loadStations = async () => { const gj = await Y.getJSON('https://lawinen.at/smet/noe/stations_noe.geojson', 2, {timeout: 15000});
   for (const reg in Y.EXTRA) { try { const g2 = await Y.getJSON(`https://lawinen.at/smet/${reg}/stations_${reg}.geojson`, 2, {timeout: 15000}); gj.features.push(...g2.features.filter(f => Y.EXTRA[reg].includes(f.properties.shortName))) } catch (e) {} }
   gj.features = gj.features.filter(f => !Y.HIDE.includes(f.properties.shortName));
-  D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[0],
+  D.st = gj.features.map(f => { const [lon, lat, z] = f.geometry.coordinates, p = f.properties; return {id: p.shortName, name: p.name, lat, lon, z, p, url: (p.dataURLs || [])[Y.OPT.stationFile] || (p.dataURLs || [])[0],
     d: Math.hypot((lat - Y.LAT) * 111, (lon - Y.LON) * 111 * Math.cos(Y.LAT * Math.PI / 180))} });
   const sel = D.st.filter(s => (Y.CORR.includes(s.id) || Y.SNOWST.includes(s.id)) && s.url);
   const ser = await Promise.all(sel.map(s => Y.loadSmet(s.url).then(r => [s, r]).catch(() => [s, []])));
@@ -200,13 +201,18 @@ const mergeEco = () => { if (!D.obs) return; for (const t in D.obs) for (const k
   if (Y.S.useWU) for (const w of D.wu || []) { if (!w.hist || !(w.z > 0)) continue; for (const t in w.hist) (D.obs[t] ??= {})['WU:' + w.id] = {z: w.z, pws: true, ...w.hist[t]} } };
 /* quality control: plausible range, no spikes in time, and not absurdly far from the (uncorrected) models at that height.
    Valley cold pools can be 5-8 K colder than the models, so the model check only removes clearly broken values. */
-Y.QC = {range: [-40, 40], spike: 6, model: 12, modelPWS: 9};
+Y.QC = {range: [-40, 40], spike: 6, model: 14, modelPWS: 10, cap: 8};
 Y.qcValue = (o, mT) => { if (o.T == null || o.RH == null || isNaN(o.T) || isNaN(o.RH)) return 'missing';
   if (o.T < Y.QC.range[0] || o.T > Y.QC.range[1]) return `temperature ${o.T.toFixed(1)} °C out of range`;
   if (o.RH < 5 || o.RH > 105) return `humidity ${Math.round(o.RH)} % out of range`;
   if (mT != null && Math.abs(o.T - mT) > (o.pws ? Y.QC.modelPWS : Y.QC.model)) return `${o.T.toFixed(1)} °C is ${Math.abs(o.T - mT).toFixed(0)} K away from the models`;
   return null };
 
+/* files the GitHub job writes to the 'archive' branch (latest/...) */
+Y.archiveURLs = f => { const h = location.hostname, m = h.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/').filter(Boolean)[0], u = [];
+  if (m && repo) u.push(`https://raw.githubusercontent.com/${m[1]}/${repo}/archive/latest/${f}`); if (h === 'localhost' || h === '127.0.0.1') u.push('data/' + f); return u };
+Y.loadSnowState = async () => { D.snow = null; for (const u of Y.archiveURLs('snowstate.json')) { try { const j = await Y.getJSON(u, 1, {timeout: 15000, cache: 'snowstate', maxAge: 1800});
+    if (j && j.state && Date.now() / 1000 - j.t < 48 * 3600) { D.snow = j; return j } } catch (e) {} } return null };
 /* MOSMIX copy written by the GitHub job to the 'archive' branch */
 Y.loadMos = async () => { const h = location.hostname, m = h.match(/^([^.]+)\.github\.io$/), repo = location.pathname.split('/').filter(Boolean)[0];
   const urls = []; if (m && repo) urls.push(`https://raw.githubusercontent.com/${m[1]}/${repo}/archive/latest/mosmix.json`); if (location.hostname === 'localhost') urls.push('data/mosmix.json');
@@ -274,8 +280,9 @@ Y.snowInit = () => {
   const reps = (Y.store.get('obslog', []) || []).filter(recent).slice(-30);
   let villageRep = false;
   for (const o of reps) { const p = Y.placeOf(o); if (!p || !p.z) continue; if (p.id === 'village') villageRep = true;
-    if (o.ground) obs.push({lat: p.lat, lon: p.lon, z: p.z, snow: o.ground, depth: o.depth_cm, src: 'report ' + (p.name || '')});
-    if (o.slope_snow_m !== '' && o.slope_snow_m != null && +o.slope_snow_m > 0) obs.push({lat: p.lat, lon: p.lon, edge: +o.slope_snow_m, src: 'report slopes ' + (p.name || '')}) }
+    const tr = Date.parse(o.time_utc) / 1000;
+    if (o.ground) obs.push({lat: p.lat, lon: p.lon, z: p.z, snow: o.ground, depth: o.depth_cm, src: 'report ' + (p.name || ''), t: tr});
+    if (o.slope_snow_m !== '' && o.slope_snow_m != null && +o.slope_snow_m > 0) obs.push({lat: p.lat, lon: p.lon, edge: +o.slope_snow_m, src: 'report slopes ' + (p.name || ''), t: tr}) }
   if (!villageRep && Y.S.villageSnow > 0) obs.push({lat: Y.LAT, lon: Y.LON, z: Y.ELEV, snow: 'closed', depth: Y.S.villageSnow, src: 'setting'});
   // default edge where nothing is known: halfway between the village floor and the lowest sensor with snow
   const zs1 = prof.length ? prof[0].z : 1000, E0 = prof.length ? (Y.ELEV + zs1) / 2 : 2500;
@@ -298,7 +305,44 @@ Y.snowInit = () => {
   // sunny slopes lose snow first: edge raised by up to 300 m on south slopes, lowered by up to 150 m in shade (rel = direct sun relative to flat land)
   // (relative to open flat land this month, so that a reported edge means the edge on ordinary open slopes)
   const relOpen = Y.sunFactor(1000, 'open')[0] || 1, expShift = rel => Math.max(-150, Math.min(300, 220 * (rel - relOpen)));
-  return Y.SI = {E0, pts, delta, depth, expShift, edgeAt: (lat, lon, rel = 1) => E0 + delta(lat, lon) + expShift(rel)} };
+  // snow history from the GitHub job: per height band and exposure, the full snow state (depth, water, cold content, soil, age)
+  let stateAt = null, E0s = null; const SS = D.snow;
+  if (SS) { const bands = SS.bands, ex = SS.exps;
+    const one = (z, e) => { const f = Math.max(0, Math.min(bands.length - 1, (z - bands[0]) / (bands[1] - bands[0]))), b = Math.floor(f), w = f - b, B2 = Math.min(bands.length - 1, b + 1), A = SS.state[e][b], Bq = SS.state[e][B2];
+      const o = {}; for (const k in A) o[k] = A[k] * (1 - w) + Bq[k] * w; return o };
+    const mix = (a, b, w) => { const o = {}; for (const k in a) o[k] = a[k] * (1 - w) + b[k] * w; return o };
+    E0s = bands.find((z, b) => SS.state[0][b].swe >= 2.5) ?? 2500;
+    // the history's edge on open land replaces the halfway rule; reports and readings newer than it shift it locally
+    const fresh = pts.filter(q => !q.t || q.t > SS.t), dl = (lat, lon) => { if (!fresh.length) return 0; let sw = 0.05, sd = 0;
+      for (const q of fresh) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 1 / (1 + (d / 5) ** 2); let E = q.E;
+        if (q.edge == null && q.snow !== 'patchy') { if (q.snow === 'none' && E0s >= q.z + 50) continue; if (q.snow !== 'none' && E0s <= q.z - 50) continue; E = q.snow === 'none' ? q.z + 50 : q.z - 50 }
+        sw += w; sd += w * (E - E0s) } return sd / sw };
+    // by exposure: e = 'open' | 'north' | 'south', or a number = direct sun relative to flat land (map points)
+    stateAt = (z, e, lat = Y.LAT, lon = Y.LON) => { const zz = z - dl(lat, lon);
+      if (typeof e === 'string') return one(zz, ex.indexOf(e));
+      const [fn] = Y.sunFactor(zz, 'north'), [fo] = Y.sunFactor(zz, 'open'), [fs] = Y.sunFactor(zz, 'south');
+      return e <= fo ? mix(one(zz, 1), one(zz, 0), Math.max(0, Math.min(1, (e - fn) / Math.max(0.05, fo - fn)))) : mix(one(zz, 0), one(zz, 2), Math.max(0, Math.min(1, (e - fo) / Math.max(0.05, fs - fo)))) };
+    stateAt.shift = dl }
+  return Y.SI = {E0, pts, delta, depth, expShift, stateAt, E0s, t: SS?.t, edgeAt: (lat, lon, rel = 1) => E0 + delta(lat, lon) + expShift(rel)} };
+
+/* Local temperature differences for the map: how much each valley or slope station differs right now from the corrected
+   Hollenstein profile at its height. They count near the station (fading over ~3 km and ~250 m of height) and fade out in
+   the forecast within a few hours. This keeps e.g. Waidhofen cold while the foehn has reached the rest of the valley. */
+Y.residField = () => { const c = Y.C, now = Date.now() / 1000, i0 = c.times.findLastIndex(t => t <= now); if (i0 < 0) return null; const pts = [];
+  for (const st of D.st || []) { if (st.lat == null) continue; let o = null; for (let t = Math.floor(now / HR) * HR; t >= now - 2 * HR; t -= HR) { o = D.obsQ?.[t]?.[st.id]; if (o) break }
+    if (!o || o.T == null) continue; const m = Y.tempAt(st.z, i0); if (m != null) pts.push({lat: st.lat, lon: st.lon, z: st.z, r: o.T - m, name: st.name}) }
+  for (const t of D.tawes || []) { if (t.lat == null) continue; let Tt = t.p?.TA != null ? t.p.TA - 273.15 : null, it = i0;
+    if (Tt == null) { const hst = D.tawesHist?.[t.id.replace(/^T/, '')]; const tl = hst ? Object.keys(hst).map(Number).filter(x => x >= now - 3 * HR).sort((a, b) => b - a)[0] : null;   // last valid hour
+      if (tl != null) { Tt = hst[tl].T; it = c.times.findIndex(x => x >= tl) } }
+    if (Tt == null || it < 0) continue; const m = Y.tempAt(t.z, it); if (m != null && !pts.some(q => Math.abs(q.lat - t.lat) < 0.005 && Math.abs(q.lon - t.lon) < 0.005)) pts.push({lat: t.lat, lon: t.lon, z: t.z, r: Tt - m, name: t.name}) }
+  for (const q of pts) q.r = Math.max(-8, Math.min(8, q.r));
+  const at = (lat, lon, z, hoursAhead = 0) => { let sw = 0.3, s = 0; for (const q of pts) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 1 / (1 + (d / 3) ** 2) * Math.exp(-Math.abs(z - q.z) / 250); sw += w; s += w * q.r }
+    return s / sw * Math.pow(0.5, Math.max(0, hoursAhead) / 4) };
+  return Y.RF = {pts, at} };
+
+/* corrections learned by the snow history (1 when there is none): snowfall factor by height, melt factor */
+Y.histCorr = z => { const k = D.snow?.corr; if (!k) return {fp: 1, km: 1}; const fv = k.snowfallValley ?? 1, fm = k.snowfallMountain ?? 1;
+  return {fp: z <= 700 ? fv : z >= 1500 ? fm : fv * Math.pow(fm / fv, (z - 700) / 800), km: k.melt ?? 1} };
 
 /* your own soil sensors (Ecowitt channels chosen in the settings) */
 Y.soilObs = () => { const m = Y.store.get('soilmap', null); if (!m) return null; const e = (D.eco || [])[m.i]; if (!e || !e.temps) return null;
@@ -342,18 +386,24 @@ Y.pack = (hours = 72) => {
   const off6 = so ? so.t5 - m6 : 0, off18 = so ? so.t15 - m18 : 0, t460 = tmean(Y.ELEV);
   const out = {times: T.slice(i0, i0 + nT), swe: [], hs: [], gain: [], accum: [], cover: {}, edge: {}, soil: {m6, m18, obs: so}};
   // air at each band and hour, computed once
-  const AIR = Y.PB.map(z => out.times.map((t, k) => { const i = i0 + k, Ta = Y.tempAt(z, i) ?? 0, RH = c.Rm?.[i] ? Y.atZ(c.Rm[i], z) : 90; return Y.bandAir(Ta, RH, cloud[i] ?? 70) }));
+  const AIR = Y.PB.map(z => out.times.map((t, k) => { const i = i0 + k, Ta = Y.tempAt(z, i) ?? 0, RH = c.Rm?.[i] ? Y.atZ(c.Rm[i], z) : 90, A = Y.bandAir(Ta, RH, cloud[i] ?? 70); A.turb *= Y.histCorr(z).km; return A }));
   for (let e = 0; e < nE; e++) { const exp = Y.EXPS[e]; out.swe[e] = []; out.hs[e] = []; out.gain[e] = [];
-    const [fd0] = Y.sunFactor(1000, exp, c.now); out.edge[exp] = SI.E0 + dV + SI.expShift(fd0);
+    const [fd0] = Y.sunFactor(1000, exp, c.now); out.edge[exp] = SI.stateAt ? null : SI.E0 + dV + SI.expShift(fd0);
     for (let b = 0; b < nb; b++) { const z = Y.PB[b], [fd, svf] = Y.sunFactor(z, exp, c.now), E = SI.E0 + dV + SI.expShift(fd), hs = SI.depth(z, E);
-      const dz = (tmean(z) ?? t460) - t460, st = {swe: hs * 2.5, hs, cc: hs * 2.5 * 0.01, ts: m6 + off6 + 0.6 * dz, age: 3}, Tdeep = m18 + off18 + 0.6 * dz;
+      const dz = (tmean(z) ?? t460) - t460, Tdeep = m18 + off18 + 0.6 * dz; let st = {swe: hs * 2.5, hs, cc: hs * 2.5 * 0.01, ts: m6 + off6 + 0.6 * dz, age: 3};
+      if (SI.stateAt) { st = SI.stateAt(z, exp); if (so) st.ts += off6 * 0.5;
+        for (let i = Math.max(0, T.findIndex(t => t > SI.t)); i >= 0 && i < i0; i++) { const P = c.prec[i] ?? 0, f = Y.snowFrac(z, i), Ta = Y.tempAt(z, i) ?? 0, RH = c.Rm?.[i] ? Y.atZ(c.Rm[i], z) : 90;
+          Y.snowStep(st, Y.bandAir(Ta, RH, cloud[i] ?? 70), P * f, P * (1 - f), (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, Tdeep) } }
       const S = [], H = [], G = [];
-      for (let k = 0; k < nT; k++) { const i = i0 + k, P = c.prec[i] ?? 0, f = Y.snowFrac(z, i), sn = P * f, rn = P - sn;
+      const HC = Y.histCorr(z);
+      for (let k = 0; k < nT; k++) { const i = i0 + k, P = (c.prec[i] ?? 0) * HC.fp, f = Y.snowFrac(z, i), sn = P * f, rn = P - sn;
         const melted = Y.snowStep(st, AIR[b][k], sn, rn, (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, Tdeep);
         G.push(sn >= 0.1 && f >= 0.5 && melted < sn); S.push(st.swe); H.push(st.hs) }
       out.swe[e].push(S); out.hs[e].push(H); out.gain[e].push(G) } }
   const line = (e, k, thr, needSnow) => { let low = null; for (let b = nb - 1; b >= 0; b--) { const ok = out.swe[e][b][k] >= thr && (!needSnow || out.gain[e][b][k]); if (!ok) break; low = Y.PB[b] } return low };
   for (let e = 0; e < nE; e++) out.cover[Y.EXPS[e]] = out.times.map((t, k) => line(e, k, 2.5, false));
+  if (SI.stateAt) for (const e of Y.EXPS) out.edge[e] = out.cover[e][0] ?? 2000;
+  out.hist = SI.stateAt ? {t: SI.t, corr: D.snow.corr} : null;
   out.accum = out.times.map((t, k) => line(0, k, 0.5, true));
   out.at = (exp, z, k) => { const e = Y.EXPS.indexOf(exp), f = Math.max(0, Math.min(nb - 1, (z - Y.PB[0]) / 50)), b = Math.floor(f), w = f - b, B = Math.min(nb - 1, b + 1);
     return {swe: out.swe[e][b][k] * (1 - w) + out.swe[e][B][k] * w, hs: out.hs[e][b][k] * (1 - w) + out.hs[e][B][k] * w} };
@@ -368,6 +418,8 @@ Y.compute = () => {
   const obsQ = {}, qc = D.qc = {}; const idxOf = {}; T.forEach((t, i) => idxOf[t] = i);
   for (const t in D.obs || {}) { const i = idxOf[t]; for (const id in D.obs[t]) { const o = D.obs[t][id];
     let why = Y.qcValue(o, i != null ? Y.rawT(i, o.z) : null);
+    if (why && /away from the models/.test(why)) { const mate = Object.entries(D.obs[t]).find(([id2, o2]) => id2 !== id && !o2.pws && o2.T != null && Math.abs(o2.z - o.z) < 300 && Math.abs(o2.T - o.T) < 3);
+      if (mate) why = null }
     if (!why) { const a = D.obs[+t - HR]?.[id], b = D.obs[+t + HR]?.[id]; if (a && b && Math.abs(o.T - (a.T + b.T) / 2) > Y.QC.spike && Math.abs(a.T - b.T) < Y.QC.spike / 2) why = 'sudden jump' }
     const q = qc[id] ??= {ok: 0, bad: 0, why: null}; if (why) { q.bad++; q.why = why } else { q.ok++; (obsQ[t] ??= {})[id] = o } } }
   // a sensor that failed more than 20 % of its values in the last 24 h is not trusted at all
@@ -383,16 +435,24 @@ Y.compute = () => {
     let C = 0; const cool = T.map((t, i) => { const pr = get('precipitation')?.[i] ?? 0, U = Math.max(1, get('wind_speed_850hPa')?.[i] ?? 5), tau = Math.max(0.3, Math.min(10, 15000 / (U * 3600)));
       C = Math.min(4, C * Math.exp(-1 / tau) + 0.46 * S.cool * pr); return C });
     // bias and mean cooling over a 6-hour window of past hours (t1..t2); per station, then interpolated by height
-    const win = (t1, t2) => { const acc = {}; let cs = 0, cn = 0; T.forEach((t, i) => { if (t < t1 || t > t2) return; cs += cool[i]; cn++; if (!diffs[i]) return;
-        for (const x of diffs[i]) { const a = acc[x.id] ??= {z: x.z, s: 0, n: 0}; a.s += x.d; a.n++ } });
-      const pts = Object.values(acc).map(a => ({z: a.z, b: Math.max(-4, Math.min(4, a.s / a.n)), n: a.n})).sort((a, b) => a.z - b.z);
+    const win = (t1, t2) => { const acc = {}; let cs = 0, cn = 0; T.forEach((t, i) => { if (t < t1 || t > t2) return; const wt = Math.exp(-(t2 - t) / (1.5 * HR)); cs += wt * cool[i]; cn += wt; if (!diffs[i]) return;
+        for (const x of diffs[i]) { const a = acc[x.id] ??= {z: x.z, s: 0, w: 0, n: 0}; a.s += wt * x.d; a.w += wt; a.n++ } });
+      const cap = Y.QC.cap, pts = Object.values(acc).map(a => ({id: a.id, z: a.z, b: Math.max(-cap, Math.min(cap, a.s / a.w)), n: a.n})).sort((a, b) => a.z - b.z);
       return {pts, at: Y.biasFn(pts), n: pts.reduce((x, p) => x + p.n, 0), cbar: cn ? cs / cn : 0} };
-    const bNow = win(now - 6 * HR, now);
+    // latest offset of each station (its newest reading within 2 h of t): the analysis of past hours and the start of the forecast use this,
+    // the 6-hour window above only tells whether the offset is stable
+    const latest = t => { const acc = {}; T.forEach((tt, i) => { if (tt < t - 2 * HR || tt > t || !diffs[i]) return; for (const x of diffs[i]) { const a = acc[x.id]; if (!a || tt > a.t) acc[x.id] = {z: x.z, b: x.d, t: tt} } });
+      const cap = Y.QC.cap, pts = Object.values(acc).map(a => ({z: a.z, b: Math.max(-cap, Math.min(cap, a.b)), n: 1})).sort((a, b) => a.z - b.z);
+      const ci = T.findIndex(tt => tt >= t); return {pts, at: Y.biasFn(pts), n: pts.length, cbar: ci >= 0 ? cool[ci] : 0} };
+    const bNow = latest(now);
+    // when the stations' offset is changing fast (foehn setting in or ending, a cold pool forming), it won't last: fade it out faster
+    const bOld = win(now - 6 * HR, now - 3 * HR), zs = bNow.pts.map(q => q.z), chg = zs.length && bOld.at ? Math.max(...zs.map(z => Math.abs(bNow.at(z) - bOld.at(z)))) : 0;
+    const half = chg > 2.5 ? 4 : 12;
     const cols = [], z50 = [], z20 = [], z80 = [], fz = [], coolEff = [];
     T.forEach((t, i) => { const P = prof[i]; if (!P) { cols.push(null); z50.push(null); z20.push(null); z80.push(null); fz.push(false); coolEff.push(null); return }
       // past hours: correction from the 6 hours before that hour (as it would have been known then); future: from the last 6 hours, fading out
-      const past = t <= now, b = past ? win(t - 6 * HR, t - HR) : bNow, use = S.corr && b.n;
-      const w = use ? (past ? 1 : Math.pow(0.5, (t - now) / 3600 / 12)) : 0;
+      const past = t <= now, b = past ? latest(t) : bNow, use = S.corr && b.n;
+      const w = use ? (past ? 1 : Math.pow(0.5, (t - now) / 3600 / half)) : 0;
       // the station correction already contains the cooling of its window: add only what changed since then
       const ce = use ? Math.max(0, cool[i] - w * b.cbar) : cool[i]; coolEff.push(ce);
       const col = Y.column(P, b.at, w, ce); cols.push(col);

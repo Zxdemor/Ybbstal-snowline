@@ -83,7 +83,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=13"></script>
+<script src="core.js?v=14"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -145,17 +145,33 @@ function packMap(hours){const R=TER.rows,C=TER.cols,N=R*C,H=TER.H,F=TER.forest,S
  const cs=10,cr=Math.ceil(R/cs)+1,cc=Math.ceil(C/cs)+1,DG=new Float32Array(cr*cc);
  for(let i=0;i<cr;i++)for(let j=0;j<cc;j++)DG[i*cc+j]=SI.delta(TER.lat1-(i*cs+.5)*(TER.lat1-TER.lat0)/R,TER.lon0+(j*cs+.5)*(TER.lon1-TER.lon0)/C);
  const dAt=(r,c2)=>{const fi=r/cs,fj=c2/cs,i=Math.min(cr-2,Math.floor(fi)),j=Math.min(cc-2,Math.floor(fj)),u=fi-i,v=fj-j;return DG[i*cc+j]*(1-u)*(1-v)+DG[i*cc+j+1]*(1-u)*v+DG[(i+1)*cc+j]*u*(1-v)+DG[(i+1)*cc+j+1]*u*v};
- const ST=new Array(N),edge=new Float32Array(N),swe=new Float32Array(N);
- for(let k=0;k<N;k++){const r=Math.floor(k/C),cl=k%C,rel=SU?SU.rel[k]:1,E=SI.E0+dAt(r,cl)+SI.expShift(rel),hs=SI.depth(H[k],E),fo=F?F[k]:0;edge[k]=E;
+ const ST=new Array(N),edge=new Float32Array(N),swe=new Float32Array(N),RF=Y.residField(),dT=new Float32Array(N);
+ if(RF&&RF.pts.length){
+  for(let k=0;k<N;k++){const r=Math.floor(k/C),cl=k%C;dT[k]=RF.at(TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R,TER.lon0+(cl+.5)*(TER.lon1-TER.lon0)/C,H[k])}}
+ if(SI.stateAt){
+  // start from the snow history: look-up table over height and sun exposure, shifted locally by newer observations
+  const RB=[0,0.2,0.4,0.6,0.8,1,1.2,1.5,1.8,2.2,2.7,3.3],LUT=RB.map(rv=>Array.from({length:260},(_,j)=>SI.stateAt(j*10,rv,Y.LAT,Y.LON)));
+  const sh2=SI.stateAt.shift,DS=new Float32Array(cr*cc);for(let i=0;i<cr;i++)for(let j=0;j<cc;j++)DS[i*cc+j]=sh2(TER.lat1-(i*cs+.5)*(TER.lat1-TER.lat0)/R,TER.lon0+(j*cs+.5)*(TER.lon1-TER.lon0)/C);
+  const dsAt=(r,c2)=>{const fi=r/cs,fj=c2/cs,i=Math.min(cr-2,Math.floor(fi)),j=Math.min(cc-2,Math.floor(fj)),u=fi-i,v=fj-j;return DS[i*cc+j]*(1-u)*(1-v)+DS[i*cc+j+1]*(1-u)*v+DS[(i+1)*cc+j]*u*(1-v)+DS[(i+1)*cc+j+1]*u*v};
+  for(let k=0;k<N;k++){const r=Math.floor(k/C),cl=k%C,rel=SU?SU.rel[k]:1,fo=F?F[k]:0,zz=H[k]-dsAt(r,cl);let ri=0;while(ri<RB.length-1&&RB[ri+1]<=rel)ri++;
+   const q=LUT[ri][Math.max(0,Math.min(259,Math.round(zz/10)))];ST[k]={swe:q.swe*(1-0.3*fo),hs:q.hs*(1-0.3*fo),cc:q.cc,ts:q.ts,age:q.age};edge[k]=NaN;swe[k]=ST[k].swe}
+  // run it forward from the history's time to now (consensus precipitation; the forecast grid takes over from now)
+  const T0=c.times;for(let i=Math.max(0,T0.findIndex(t=>t>SI.t));i>=0&&i<T0.length&&T0[i]<now;i++){const P=c.prec[i]??0,dir0=med('direct_radiation',i)??0,dif0=med('diffuse_radiation',i)??0,cl0=med('cloud_cover',i)??70,A=[],FR=[];
+   for(let j=0;j<260;j++){const z=j*10,Ta=Y.tempAt(z,i)??0,RH=c.Rm?.[i]?Y.atZ(c.Rm[i],z):90;A.push(Y.bandAir(Ta,RH,cl0));FR.push(P>0?Y.snowFrac(z,i):0)}
+   for(let k=0;k<N;k++){const j=Math.min(259,Math.max(0,Math.round(H[k]/10))),fo=F?F[k]:0,rel=SU?SU.rel[k]:0.8,svf=SU?SU.svf[k]:0.95;if(ST[k].swe===0&&P===0)continue;
+    Y.snowStep(ST[k],A[j],P*FR[j]*(1-0.4*fo),P*(1-FR[j]),dir0*rel+dif0*svf,svf,fo,m18+o18-0.0035*(H[k]-ELEV))}}
+  for(let k=0;k<N;k++)swe[k]=ST[k].swe}
+ else for(let k=0;k<N;k++){const r=Math.floor(k/C),cl=k%C,rel=SU?SU.rel[k]:1,E=SI.E0+dAt(r,cl)+SI.expShift(rel),hs=SI.depth(H[k],E),fo=F?F[k]:0;edge[k]=E;
   ST[k]={swe:hs*2.5*(1-0.3*fo),hs:hs*(1-0.3*fo),cc:hs*0.025,ts:m6+o6-0.0035*(H[k]-ELEV),age:3};swe[k]=ST[k].swe}
  G.edge=edge;G.SI=SI;if(!hours)return swe;
- const bins=260,AIR=new Array(bins);
+ const bins=260,AIR=new Array(bins),HCs=Array.from({length:bins},(_,j)=>Y.histCorr(j*10));
  for(let gi=gIdx(now);gi<Math.min(GR.times.length,gIdx(now)+hours);gi++){const t=GR.times[gi],ci=cIdx(t);if(ci<0)break;const f=fracFn(t),TP=GR.tp[gi],dir=med('direct_radiation',ci)??0,dif=med('diffuse_radiation',ci)??0,cl=med('cloud_cover',ci)??70;
-  for(let j=0;j<bins;j++){const z=j*10,Ta=Y.tempAt(z,ci)??0,RH=c.Rm?.[ci]?Y.atZ(c.Rm[ci],z):90;AIR[j]=Y.bandAir(Ta,RH,cl)}
+  for(let j=0;j<bins;j++){const z=j*10,Ta=Y.tempAt(z,ci)??0,RH=c.Rm?.[ci]?Y.atZ(c.Rm[ci],z):90;AIR[j]=Y.bandAir(Ta,RH,cl);AIR[j].turb*=HCs[j].km}
   for(let k=0;k<N;k++){const j=Math.min(bins-1,Math.max(0,Math.round(H[k]/10))),fo=F?F[k]:0,p=bil(TP,k);let sn=0,rn=0;
-   if(p>0.02){const fr=f(H[k],k);sn=p*fr*(1-0.4*fo);rn=p*(1-fr)}
+   if(p>0.02){const fr=f(H[k],k),pp=p*HCs[j].fp;sn=pp*fr*(1-0.4*fo);rn=pp*(1-fr)}
    const rel=SU?SU.rel[k]:0.8,svf=SU?SU.svf[k]:0.95;
-   Y.snowStep(ST[k],AIR[j],sn,rn,dir*rel+dif*svf,svf,fo,m18+o18-0.0035*(H[k]-ELEV))}}
+   const d=dT[k]*Math.pow(0.5,(t-now)/3600/4),A=Math.abs(d)<0.05?AIR[j]:{Ta:AIR[j].Ta+d,sky:AIR[j].sky*(1+4*d/(AIR[j].Ta+273.15)),ter:AIR[j].ter*(1+4*d/(AIR[j].Ta+273.15)),turb:AIR[j].turb+4.6*1.7*d};
+   Y.snowStep(ST[k],A,sn,rn,dir*rel+dif*svf,svf,fo,m18+o18-0.0035*(H[k]-ELEV))}}
  for(let k=0;k<N;k++)swe[k]=ST[k].swe;return swe}
 
 /* map rendering */
@@ -181,7 +197,7 @@ function drawEdgeObs(){const SI=G.SI;if(!SI)return;const ov=$('ov'),k=Math.min(2
   g+=`<g><circle cx="${x}" cy="${y}" r="${6*k}" fill="${col}" stroke="#fff" stroke-width="${2*k}"><title>${esc(q.src)}: ${lab}</title></circle><text x="${x}" y="${y}" dx="${9*k}" dy="${-7*k}" font-size="${12*k}" font-weight="600" fill="${col}" stroke="#fff" stroke-width="${3*k}" paint-order="stroke">${esc(lab)}</text></g>`}
  ov.insertAdjacentHTML('beforeend',g)}
 function drawMap(){G.static=null;if(!GR.times||!TER.H||!Y.C)return;const R=TER.rows,C=TER.cols,N=R*C,mode=$('mode').value,T=times();if(!T.length){status('Nowcast not available',true);return}
- const ti=Math.min(+$('slider').value,T.length-1),t=T[ti];IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
+ const ti=Math.min(+$('slider').value,T.length-1),t=T[ti];G.t=t;G.RF=Y.residField();IMG??=CTX.createImageData(C,R);const d=IMG.data,H=TER.H,sh=TER.sh;
  const cov=mode==='c0'||mode==='c24'||mode==='c48',sunM=mode==='sun';$('legH').hidden=mode==='24'||mode==='48'||cov||sunM;$('legS').hidden=!(mode==='24'||mode==='48');$('legC').hidden=!cov;$('legSun').hidden=!sunM;$('slider').disabled=cov||sunM;
  if(cov||sunM){drawStatic(mode,R,C,N,d,H,sh);return}
  let acc=null,mx=1;if(mode==='24'||mode==='48'){acc=new Float32Array(N);const g0=gIdx(t);for(let gi=g0;gi<Math.min(GR.times.length,g0+ +mode);gi++){const f=fracFn(GR.times[gi]),TP=GR.tp[gi],ci=cIdx(GR.times[gi]),Tv=ci>=0?Y.C.Tm[ci]:null;
@@ -209,9 +225,10 @@ $('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b
  const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
  if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
  if(!G.fr||!G.static&&!Y.C){$('readout').textContent=`${Math.round(z)} m · ${fo}${su}`;return}
- if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${su}`;return}
+ if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge&&!isNaN(G.edge[k])?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${G.SI?.t?' · start: snow history '+fmtT.format(new Date(G.SI.t*1000)):''}${(()=>{const SI=G.SI;if(!SI?.pts?.length)return '';const la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lo=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,q=SI.pts.map(q=>({q,d:Y.kmBetween(la,lo,q.lat,q.lon)})).sort((a,b)=>a.d-b.d)[0];return ` · nearest observation: ${q.q.src} (${q.d.toFixed(0)} km)`})()}${su}`;return}
  const p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
- $('readout').textContent=`${Math.round(z)} m · snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
+ const ci=cIdx(G.t),lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,Tz=ci>=0?Y.tempAt(z,ci):null,dTl=G.RF?G.RF.at(lat,lon,z,(G.t-Date.now()/1000)/3600):0;
+ $('readout').textContent=`${Math.round(z)} m · ${Tz!=null?(Tz+dTl).toFixed(1)+' °C'+(Math.abs(dTl)>=1?` (local ${dTl>0?'+':''}${dTl.toFixed(1)})`:'')+' · ':''}snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
 
 /* cross-sections */
 const SEC={};
@@ -253,7 +270,7 @@ function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawS
 async function init(){try{
  const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
  status('Loading forecast grid, nowcast and stations…');
- const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadSnowState(),Y.loadSun().catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
  Y.compute();setSlider();drawOverlay();drawMap();
  const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
  status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);
