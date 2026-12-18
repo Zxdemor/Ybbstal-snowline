@@ -217,7 +217,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=14"></script>
+<script src="core.js?v=15"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to index.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -429,7 +429,7 @@ function renderHist(){const H=D.snow,box=$('histBox');if(!H){box.hidden=true;ret
  $('histTbl').innerHTML=`<thead><tr><th>measured / model / SNOWGRID</th>${heads}<th>mean error, 3 weeks</th></tr></thead><tbody>${rows.sort((a,b)=>a.includes('check only')-b.includes('check only')).reverse().join('')}</tbody>`}
 function renderEdge(){const pk=Y.PK,SI=Y.SI;if(!pk||!SI){$('edgeTxt').textContent='';return}const so=pk.soil,f=v=>(+v).toFixed(1)+' °C';
  const near=SI.pts.map(q=>({...q,d:Y.kmBetween(Y.LAT,Y.LON,q.lat,q.lon)})).sort((a,b)=>a.d-b.d).slice(0,6);
- $('edgeTxt').innerHTML=(pk.hist?`<b>Start:</b> snow history of ${esc(tf(pk.hist.t))}, run forward to now. `:'<b>Start:</b> snow sensors (no snow history available). ')+`<b>Snow edge now around Hollenstein:</b> open land ${m0(pk.edge.open)}, north slopes ${m0(pk.edge.north)}, south slopes ${m0(pk.edge.south)}. `+
+ $('edgeTxt').innerHTML=(pk.hist?`<b>Start:</b> snow history of ${esc(tf(pk.hist.t))}, run forward to now${D.sat?.grid?`, snow line moved ${(v=>(v>=0?'+':'')+Math.round(v)+' m')(Y.satShift(Y.LAT,Y.LON))} here by the satellite (${esc((D.sat.scenes||[]).filter(x=>x.usable>0.02).map(x=>x.day.slice(5)).join(', ')||'no clear scene')})`:''}. `:'<b>Start:</b> snow sensors (no snow history available). ')+`<b>Snow edge now around Hollenstein:</b> open land ${m0(pk.edge.open)}, north slopes ${m0(pk.edge.north)}, south slopes ${m0(pk.edge.south)}. `+
   `Based on: ${near.length?near.map(q=>`${esc(q.src)} (${q.edge!=null?'white down to '+q.edge+' m':q.snow==='none'?'bare at '+q.z+' m':q.snow==='patchy'?'patchy at '+q.z+' m':'snow at '+q.z+' m'}, ${q.d.toFixed(0)} km)`).join('; '):'snow sensors only'}. `+
   `<b>Soil:</b> ${so.obs?`your probes ${f(so.obs.t5)} at 5 cm and ${f(so.obs.t15)} at 15 cm (models ${f(so.m6)} / ${f(so.m18)})`:`models ${f(so.m6)} at 6 cm, ${f(so.m18)} at 18 cm (pick your probes in the settings to use them)`}.`}
 function renderSoil(){const box=$('soilBox'),list=(D.eco||[]).map((e,i)=>({e,i})).filter(x=>x.e.temps&&Object.keys(x.e.temps).length);
@@ -486,7 +486,7 @@ async function loadAll(){if(loading)return;loading=true;Y.stale=null;status('Loa
   // 1) what the main charts need; draw as soon as it is there
   const side=[['nowcast',Y.loadNowcast()],['DWD MOS',Y.loadMos()],['Weather Underground',Y.loadWU()]];const pEco=loadEco().catch(()=>{}),pTw=Y.loadTawes().catch(()=>bad.push('TAWES'));
   let stDone=false;const pSt=Promise.all([Y.loadStations(),pEco,pTw]).then(r=>r[0]).catch(e=>bad.push('stations ('+e.message+')')).finally(()=>{stDone=true});
-  try{await Promise.all([Y.loadDet(),Y.loadSun(),Y.loadSnowState()])}catch(e){if(!D.det){status('Forecast data could not be loaded: '+e.message+'. Try Reload later.',true);return}}
+  try{await Promise.all([Y.loadDet(),Y.loadSun(),Y.loadSnowState(),Y.loadSat()])}catch(e){if(!D.det){status('Forecast data could not be loaded: '+e.message+'. Try Reload later.',true);return}}
   // draw the forecast without waiting long for the stations; redraw with the station correction when they arrive
   await Promise.race([pSt,new Promise(r=>setTimeout(r,6000))]);renderAll();
   if(!stDone){status('Forecast shown without station correction; stations still loading…');await pSt;renderAll()}

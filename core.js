@@ -252,7 +252,7 @@ Y.EXPS = ['open', 'north', 'south'];
 /* Places for reports and observations (height = valley floor there; "other" lets you give your own) */
 Y.PLACES = [
   {id: 'village', name: 'Hollenstein village', lat: 47.803, lon: 14.772, z: 460},
-  {id: 'waldesruh', name: 'Hotel Waldesruh webcam (Göstling–Lunz)', lat: 47.8266, lon: 14.9971, z: 560},
+  {id: 'waldesruh', name: 'Hotel Waldesruh webcam (Göstling–Lunz)', lat: 47.81819, lon: 14.97733, z: 560},
   {id: 'goestling', name: 'Göstling', lat: 47.806, lon: 14.935, z: 530},
   {id: 'lunz', name: 'Lunz am See', lat: 47.861, lon: 15.031, z: 600},
   {id: 'opponitz', name: 'Opponitz', lat: 47.882, lon: 14.817, z: 410},
@@ -277,6 +277,8 @@ Y.snowInit = () => {
     if (hs >= 1) prof.push({z: st.z, hs}); obs.push({lat: st.lat, lon: st.lon, z: st.z, snow: hs >= 1 ? 'closed' : 'none', src: st.name}) }
   prof.sort((a, b) => a.z - b.z);
   for (const t of D.tawes || []) if (t.p?.HS != null && t.lat != null) obs.push({lat: t.lat, lon: t.lon, z: t.z, snow: t.p.HS >= 0.01 ? 'closed' : 'none', src: t.name + ' (TAWES)'});
+  for (const sx of D.snow?.stations || []) { const n = sx.t.length - 1; if (n < 0 || now - sx.t[n] > 3 * 86400 || sx.lat == null || obs.some(o => Y.kmBetween(o.lat, o.lon, sx.lat, sx.lon) < 0.5)) continue;
+    obs.push({lat: sx.lat, lon: sx.lon, z: sx.z, snow: sx.obs[n] >= 1 ? 'closed' : 'none', src: `${sx.name} (${sx.obs[n]} cm, ${new Date(sx.t[n] * 1000).toISOString().slice(5, 10)})`}) }
   const reps = (Y.store.get('obslog', []) || []).filter(recent).slice(-30);
   let villageRep = false;
   for (const o of reps) { const p = Y.placeOf(o); if (!p || !p.z) continue; if (p.id === 'village') villageRep = true;
@@ -313,10 +315,10 @@ Y.snowInit = () => {
     const mix = (a, b, w) => { const o = {}; for (const k in a) o[k] = a[k] * (1 - w) + b[k] * w; return o };
     E0s = bands.find((z, b) => SS.state[0][b].swe >= 2.5) ?? 2500;
     // the history's edge on open land replaces the halfway rule; reports and readings newer than it shift it locally
-    const fresh = pts.filter(q => !q.t || q.t > SS.t), dl = (lat, lon) => { if (!fresh.length) return 0; let sw = 0.05, sd = 0;
-      for (const q of fresh) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 1 / (1 + (d / 5) ** 2); let E = q.E;
-        if (q.edge == null && q.snow !== 'patchy') { if (q.snow === 'none' && E0s >= q.z + 50) continue; if (q.snow !== 'none' && E0s <= q.z - 50) continue; E = q.snow === 'none' ? q.z + 50 : q.z - 50 }
-        sw += w; sd += w * (E - E0s) } return sd / sw };
+    const fresh = pts, dl = (lat, lon) => { const sat = Y.satShift(lat, lon); if (!fresh.length) return sat; let sw = 1, sd = 0;   // the model itself counts like one observation
+      for (const q of fresh) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 4 / (1 + (d / 4) ** 2), Eq = E0s + Y.satShift(q.lat, q.lon); let E = q.E;   // 80 % at the place itself, ~10 % at 10 km
+        if (q.edge == null && q.snow !== 'patchy') { if (q.snow === 'none' && Eq >= q.z + 50) continue; if (q.snow !== 'none' && Eq <= q.z - 50) continue; E = q.snow === 'none' ? q.z + 50 : q.z - 50 }
+        sw += w; sd += w * (E - Eq) } return sat + sd / sw };
     // by exposure: e = 'open' | 'north' | 'south', or a number = direct sun relative to flat land (map points)
     stateAt = (z, e, lat = Y.LAT, lon = Y.LON) => { const zz = z - dl(lat, lon);
       if (typeof e === 'string') return one(zz, ex.indexOf(e));
@@ -343,6 +345,17 @@ Y.residField = () => { const c = Y.C, now = Date.now() / 1000, i0 = c.times.find
 /* corrections learned by the snow history (1 when there is none): snowfall factor by height, melt factor */
 Y.histCorr = z => { const k = D.snow?.corr; if (!k) return {fp: 1, km: 1}; const fv = k.snowfallValley ?? 1, fm = k.snowfallMountain ?? 1;
   return {fp: z <= 700 ? fv : z >= 1500 ? fm : fv * Math.pow(fm / fv, (z - 700) / 800), km: k.melt ?? 1} };
+
+/* satellite correction made by the GitHub job (latest/satellite.json): per ~1 km block, how far the model's snow line had to move
+   to match the latest clear Sentinel-2 image; it counts less as the image gets older (half after about a week) */
+Y.loadSat = async () => { D.sat = null; for (const u of Y.archiveURLs('satellite.json')) { try { const j = await Y.getJSON(u, 1, {timeout: 15000, cache: 'satellite', maxAge: 1800});
+    if (j && j.grid && Date.now() / 1000 - j.made < 20 * 86400) { D.sat = j; return j } } catch (e) {} } return null };
+Y.satShift = (lat, lon) => { const g = D.sat?.grid; if (!g) return 0; const now = Date.now() / 1000;
+  const fi = (g.lat1 - lat) / (g.lat1 - g.lat0) * g.rows - 0.5, fj = (lon - g.lon0) / (g.lon1 - g.lon0) * g.cols - 0.5; if (fi < -1 || fj < -1 || fi > g.rows || fj > g.cols) return 0;
+  let s = 0, ws = 0; for (const [di, dj] of [[0, 0], [0, 1], [1, 0], [1, 1]]) { const i = Math.max(0, Math.min(g.rows - 1, Math.floor(fi) + di)), j = Math.max(0, Math.min(g.cols - 1, Math.floor(fj) + dj)), k = i * g.cols + j;
+    const w = (1 - Math.abs(fi - (Math.floor(fi) + di))) * (1 - Math.abs(fj - (Math.floor(fj) + dj))); if (w <= 0 || g.dz[k] == null) continue;
+    const age = (now - g.t[k]) / 86400, conf = g.n[k] / (g.n[k] + 40) * Math.pow(0.5, age / 7); s += w * conf * g.dz[k]; ws += w }
+  return ws ? s / ws : 0 };
 
 /* your own soil sensors (Ecowitt channels chosen in the settings) */
 Y.soilObs = () => { const m = Y.store.get('soilmap', null); if (!m) return null; const e = (D.eco || [])[m.i]; if (!e || !e.temps) return null;

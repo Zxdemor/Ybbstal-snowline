@@ -83,7 +83,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=14"></script>
+<script src="core.js?v=15"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -102,7 +102,8 @@ async function loadTerrain(){const meta=await Y.getJSON('data/terrain.json');Obj
   const zx=(g(r,c+1)-g(r,c-1))/(2*dx),zy=(g(r-1,c)-g(r+1,c))/(2*dy),sl=Math.atan(1.6*Math.hypot(zx,zy)),asp=Math.atan2(zy,-zx);
   sh[r*C+c]=Math.max(0,Math.sin(al)*Math.cos(sl)+Math.cos(al)*Math.sin(sl)*Math.cos(az-Math.PI/2+asp))}TER.sh=sh;
  await Promise.all([loadRaster('data/forest.png').then(d=>{const f=new Float32Array(R*C);for(let i=0;i<f.length;i++)f[i]=d[4*i]/255;TER.forest=f}).catch(()=>{TER.forest=null}),loadSunRaster()])}
-async function loadRaster(src){const img=new Image();img.src=src;await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return x.getImageData(0,0,img.width,img.height).data}
+async function loadSatPx(){TER.sat=null;if(!D.sat)return;for(const u of Y.archiveURLs('satellite.png')){try{const d=await loadRaster(u);TER.sat=d;return}catch(e){}}}
+async function loadRaster(src){const img=new Image();img.crossOrigin='anonymous';img.src=src;await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return x.getImageData(0,0,img.width,img.height).data}
 async function loadSunRaster(){const m=Y.sunMonth();try{const d=await loadRaster(`data/sun_${String(m).padStart(2,'0')}.png`),N=d.length/4,h=new Float32Array(N),rel=new Float32Array(N),svf=new Float32Array(N);for(let i=0;i<N;i++){h[i]=d[4*i]/16;rel[i]=d[4*i+1]/100;svf[i]=d[4*i+2]/255}TER.sun={m,h,rel,svf}}catch(e){TER.sun=null}}
 const tH=(lat,lon)=>{const r=Math.round((TER.lat1-lat)/(TER.lat1-TER.lat0)*TER.rows-.5),c=Math.round((lon-TER.lon0)/(TER.lon1-TER.lon0)*TER.cols-.5);return TER.H[Math.min(TER.rows-1,Math.max(0,r))*TER.cols+Math.min(TER.cols-1,Math.max(0,c))]};
 
@@ -225,7 +226,7 @@ $('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b
  const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
  if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
  if(!G.fr||!G.static&&!Y.C){$('readout').textContent=`${Math.round(z)} m · ${fo}${su}`;return}
- if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge&&!isNaN(G.edge[k])?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${G.SI?.t?' · start: snow history '+fmtT.format(new Date(G.SI.t*1000)):''}${(()=>{const SI=G.SI;if(!SI?.pts?.length)return '';const la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lo=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,q=SI.pts.map(q=>({q,d:Y.kmBetween(la,lo,q.lat,q.lon)})).sort((a,b)=>a.d-b.d)[0];return ` · nearest observation: ${q.q.src} (${q.d.toFixed(0)} km)`})()}${su}`;return}
+ if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge&&!isNaN(G.edge[k])?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${G.SI?.t?' · start: snow history '+fmtT.format(new Date(G.SI.t*1000)):''}${TER.sat&&TER.sat[4*k]>=2?` · satellite ${TER.sat[4*k+2]} d ago: ${TER.sat[4*k]===3?'snow':'no snow'}`:TER.sat&&TER.sat[4*k]===1?' · satellite: clouds/shadow':''}${D.sat?.grid?(v=>Math.abs(v)>=25?` · snow line ${v>0?'+':''}${Math.round(v)} m from satellite`:'')(Y.satShift(TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols)):''}${(()=>{const SI=G.SI;if(!SI?.pts?.length)return '';const la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lo=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,q=SI.pts.map(q=>({q,d:Y.kmBetween(la,lo,q.lat,q.lon)})).sort((a,b)=>a.d-b.d)[0];return ` · nearest observation: ${q.q.src} (${q.d.toFixed(0)} km)`})()}${su}`;return}
  const p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
  const ci=cIdx(G.t),lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,Tz=ci>=0?Y.tempAt(z,ci):null,dTl=G.RF?G.RF.at(lat,lon,z,(G.t-Date.now()/1000)/3600):0;
  $('readout').textContent=`${Math.round(z)} m · ${Tz!=null?(Tz+dTl).toFixed(1)+' °C'+(Math.abs(dTl)>=1?` (local ${dTl>0?'+':''}${dTl.toFixed(1)})`:'')+' · ':''}snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
@@ -270,7 +271,7 @@ function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawS
 async function init(){try{
  const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
  status('Loading forecast grid, nowcast and stations…');
- const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadSnowState(),Y.loadSun().catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadSnowState(),Y.loadSun().catch(()=>{}),Y.loadSat().then(loadSatPx).catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
  Y.compute();setSlider();drawOverlay();drawMap();
  const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
  status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);
