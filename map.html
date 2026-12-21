@@ -85,7 +85,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=16"></script>
+<script src="core.js?v=17"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to map.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -104,6 +104,7 @@ async function loadTerrain(){const meta=await Y.getJSON('data/terrain.json');Obj
   const zx=(g(r,c+1)-g(r,c-1))/(2*dx),zy=(g(r-1,c)-g(r+1,c))/(2*dy),sl=Math.atan(1.6*Math.hypot(zx,zy)),asp=Math.atan2(zy,-zx);
   sh[r*C+c]=Math.max(0,Math.sin(al)*Math.cos(sl)+Math.cos(al)*Math.sin(sl)*Math.cos(az-Math.PI/2+asp))}TER.sh=sh;
  await Promise.all([loadRaster('data/forest.png').then(d=>{const f=new Float32Array(R*C);for(let i=0;i<f.length;i++)f[i]=d[4*i]/255;TER.forest=f}).catch(()=>{TER.forest=null}),loadSunRaster()])}
+async function loadSnowPx(){TER.snow=null;if(!D.snow?.mapT)return;for(const u of Y.archiveURLs('snowmap.png')){try{TER.snow=await loadRaster(u);return}catch(e){}}}
 async function loadSatPx(){TER.sat=null;if(!D.sat)return;for(const u of Y.archiveURLs('satellite.png')){try{const d=await loadRaster(u);TER.sat=d;return}catch(e){}}}
 async function loadRaster(src){const img=new Image();img.crossOrigin='anonymous';img.src=src;await img.decode();const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);return x.getImageData(0,0,img.width,img.height).data}
 async function loadSunRaster(){const m=Y.sunMonth();try{const d=await loadRaster(`data/sun_${String(m).padStart(2,'0')}.png`),N=d.length/4,h=new Float32Array(N),rel=new Float32Array(N),svf=new Float32Array(N);for(let i=0;i<N;i++){h[i]=d[4*i]/16;rel[i]=d[4*i+1]/100;svf[i]=d[4*i+2]/255}TER.sun={m,h,rel,svf}}catch(e){TER.sun=null}}
@@ -151,7 +152,23 @@ function packMap(hours){const R=TER.rows,C=TER.cols,N=R*C,H=TER.H,F=TER.forest,S
  const ST=new Array(N),edge=new Float32Array(N),swe=new Float32Array(N),RF=Y.residField(),dT=new Float32Array(N);
  if(RF&&RF.pts.length){
   for(let k=0;k<N;k++){const r=Math.floor(k/C),cl=k%C;dT[k]=RF.at(TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R,TER.lon0+(cl+.5)*(TER.lon1-TER.lon0)/C,H[k])}}
- if(SI.stateAt){
+ if(TER.snow&&SI.t){
+  // start from the map-wide snow history (per point: INCA weather, terrain sun, measurements and satellite already in it)
+  const S=TER.snow;for(let k=0;k<N;k++){const sw=(S[4*k]*256+S[4*k+1])/10;ST[k]={swe:sw,hs:S[4*k+2],cc:sw*0.01,ts:m6+o6-0.0035*(H[k]-ELEV),age:S[4*k+3]/8};edge[k]=NaN}
+  // your reports since then: around the place (fading out over ~4 km), at similar heights
+  for(const q of SI.pts){if(!q.src?.startsWith('report'))continue;for(let k=0;k<N;k+=1){const r=Math.floor(k/C),cl=k%C,la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/R,lo=TER.lon0+(cl+.5)*(TER.lon1-TER.lon0)/C;if(Math.abs(la-q.lat)>0.05||Math.abs(lo-q.lon)>0.07)continue;
+    const d=Y.kmBetween(la,lo,q.lat,q.lon);if(d>4)continue;const w=1-d/4,z=H[k],s=ST[k];
+    if(q.edge!=null){if(z<q.edge-25&&w>0.5){s.swe=s.hs=s.cc=0}else if(z>=q.edge&&s.swe<2.5&&w>0.5){s.swe=6;s.hs=2.5}}
+    else if(q.snow==='none'&&z<=q.z+40&&w>0.5){s.swe=s.hs=s.cc=0}
+    else if(q.snow!=='none'&&Math.abs(z-q.z)<60&&s.swe<2.5&&w>0.5){const v=q.snow==='patchy'?3:Math.max(6,(+q.depth||3)*2.5);s.swe=v;s.hs=v/2.5}}}
+  for(let k=0;k<N;k++)swe[k]=ST[k].swe;
+  // run it forward from the history's time to now
+  const T0=c.times;for(let i=Math.max(0,T0.findIndex(t=>t>SI.t));i>=0&&i<T0.length&&T0[i]<now;i++){const P=c.prec[i]??0,dir0=med('direct_radiation',i)??0,dif0=med('diffuse_radiation',i)??0,cl0=med('cloud_cover',i)??70,A=[],FR=[];
+   for(let j=0;j<260;j++){const z=j*10,Ta=Y.tempAt(z,i)??0,RH=c.Rm?.[i]?Y.atZ(c.Rm[i],z):90;A.push(Y.bandAir(Ta,RH,cl0));FR.push(P>0?Y.snowFrac(z,i):0)}
+   for(let k=0;k<N;k++){const j=Math.min(259,Math.max(0,Math.round(H[k]/10))),fo=F?F[k]:0,rel=SU?SU.rel[k]:0.8,svf=SU?SU.svf[k]:0.95;if(ST[k].swe===0&&P===0)continue;
+    Y.snowStep(ST[k],A[j],P*FR[j]*(1-0.4*fo),P*(1-FR[j]),dir0*rel+dif0*svf,svf,fo,m18+o18-0.0035*(H[k]-ELEV))}}
+  for(let k=0;k<N;k++)swe[k]=ST[k].swe}
+ else if(SI.stateAt){
   // start from the snow history: look-up table over height and sun exposure, shifted locally by newer observations
   const RB=[0,0.2,0.4,0.6,0.8,1,1.2,1.5,1.8,2.2,2.7,3.3],LUT=RB.map(rv=>Array.from({length:260},(_,j)=>SI.stateAt(j*10,rv,Y.LAT,Y.LON)));
   const sh2=SI.stateAt.shift,DS=new Float32Array(cr*cc);for(let i=0;i<cr;i++)for(let j=0;j<cc;j++)DS[i*cc+j]=sh2(TER.lat1-(i*cs+.5)*(TER.lat1-TER.lat0)/R,TER.lon0+(j*cs+.5)*(TER.lon1-TER.lon0)/C);
@@ -263,7 +280,7 @@ $('mapbox').addEventListener('pointermove',e=>{if(!TER.H||ZM.drag)return;const b
  const k=r*TER.cols+c,z=TER.H[k],fo=TER.forest?Math.round(TER.forest[k]*100)+' % forest':'',su=TER.sun?` · sun ${TER.sun.h[k].toFixed(1)} h/day, direct ×${TER.sun.rel[k].toFixed(2)}`:'';
  if(G.static==='sun'){$('readout').textContent=`${Math.round(z)} m · ${fo}${su} (clear day; 1 = flat open land)`;return}
  if(!G.fr||!G.static&&!Y.C){$('readout').textContent=`${Math.round(z)} m · ${fo}${su}`;return}
- if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge&&!isNaN(G.edge[k])?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${G.SI?.t?' · start: snow history '+fmtT.format(new Date(G.SI.t*1000)):''}${TER.sat&&TER.sat[4*k]>=2?` · satellite ${TER.sat[4*k+2]} d ago: ${TER.sat[4*k]===3?'snow':'no snow'}`:TER.sat&&TER.sat[4*k]===1?' · satellite: clouds/shadow':''}${D.sat?.grid?(v=>Math.abs(v)>=25?` · snow line ${v>0?'+':''}${Math.round(v)} m from satellite`:'')(Y.satShift(TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols)):''}${(()=>{const SI=G.SI;if(!SI?.pts?.length)return '';const la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lo=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,q=SI.pts.map(q=>({q,d:Y.kmBetween(la,lo,q.lat,q.lon)})).sort((a,b)=>a.d-b.d)[0];return ` · nearest observation: ${q.q.src} (${q.d.toFixed(0)} km)`})()}${su}`;return}
+ if(G.static){const v=G.cov[k];$('readout').textContent=`${Math.round(z)} m · ${fo} · ${v>=2.5?'white, about '+Math.round(v/2.5)+' cm':v>0.3?'patchy':'no snow'}${G.edge&&!isNaN(G.edge[k])?` · snow edge here now ~${Math.round(G.edge[k]/10)*10} m`:''}${G.SI?.t?(TER.snow?' · start: map snow history ':' · start: snow history ')+fmtT.format(new Date(G.SI.t*1000)):''}${TER.sat&&TER.sat[4*k]>=2?` · satellite ${TER.sat[4*k+2]} d ago: ${TER.sat[4*k]===3?'snow':'no snow'}`:TER.sat&&TER.sat[4*k]===1?' · satellite: clouds/shadow':''}${D.sat?.grid?(v=>Math.abs(v)>=25?` · snow line ${v>0?'+':''}${Math.round(v)} m from satellite`:'')(Y.satShift(TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols)):''}${(()=>{const SI=G.SI;if(!SI?.pts?.length)return '';const la=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lo=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,q=SI.pts.map(q=>({q,d:Y.kmBetween(la,lo,q.lat,q.lon)})).sort((a,b)=>a.d-b.d)[0];return ` · nearest observation: ${q.q.src} (${q.d.toFixed(0)} km)`})()}${su}`;return}
  const p=G.ncA?G.ncA[NC.near[k]]*4:bil(G.TP,k),f=G.fr(z,k);
  const ci=cIdx(G.t),lat=TER.lat1-(r+.5)*(TER.lat1-TER.lat0)/TER.rows,lon=TER.lon0+(c+.5)*(TER.lon1-TER.lon0)/TER.cols,Tz=ci>=0?Y.tempAt(z,ci):null,dTl=G.RF?G.RF.at(lat,lon,z,(G.t-Date.now()/1000)/3600):0;
  $('readout').textContent=`${Math.round(z)} m · ${Tz!=null?(Tz+dTl).toFixed(1)+' °C'+(Math.abs(dTl)>=1?` (local ${dTl>0?'+':''}${dTl.toFixed(1)})`:'')+' · ':''}snowline here ${Math.round(G.sl(k)/10)*10} m · snow chance ${Math.round(f*100)} % · ${p.toFixed(1)} mm/h`+(G.acc?` · fresh snow ${G.acc[k].toFixed(0)} cm`:'')});
@@ -308,7 +325,7 @@ function drawSections(){if(!G.sec||!GR.times||!Y.C)return;drawSection('A');drawS
 async function init(){try{
  const [sec]=await Promise.all([Y.getJSON('data/sections.json'),loadTerrain()]);G.sec=sec;setContours();$('tA').textContent='A – A′: '+sec.A.name;$('tB').textContent='B – B′: '+sec.B.name;
  status('Loading forecast grid, nowcast and stations…');
- const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadSnowState(),Y.loadSun().catch(()=>{}),Y.loadSat().then(loadSatPx).catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
+ const r=await Promise.allSettled([loadGrid(),Promise.all([Y.loadStations(),Y.loadEco().catch(()=>{}),Y.loadTawes().catch(()=>{}),Y.loadWU().catch(()=>{})]),Y.loadDet(),loadNcGrid(),Y.loadSnowState(),Y.loadSun().catch(()=>{}),Y.loadSat().then(loadSatPx).catch(()=>{}),Y.loadSnowState().then(loadSnowPx).catch(()=>{})]);if(r[0].status==='rejected')throw new Error('forecast grid: '+r[0].reason.message);if(r[2].status==='rejected')throw new Error('model profiles: '+r[2].reason.message);
  Y.compute();setSlider();drawOverlay();drawMap();
  const bad=['','stations','','nowcast'].filter((n,i)=>n&&r[i].status==='rejected');
  status(`C-LAEF run ${fmtT.format(new Date(Date.parse(GR.ref)))}`+(NC.ref?` · nowcast ${fmtT.format(new Date(Date.parse(NC.ref)))}`:'')+` · updated ${fmtT.format(new Date())}`+(bad.length?' · missing: '+bad.join(', '):''),bad.length>0);

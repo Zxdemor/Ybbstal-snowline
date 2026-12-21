@@ -96,7 +96,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
   <div class="legend" id="legCov"></div>
   <div class="fig" id="cov" style="min-height:260px"><svg id="svgCov"></svg><div class="tip" id="tipCov"></div></div>
   <details id="histBox" hidden style="margin-top:14px"><summary><b>Snow history and check against stations</b> <span class="sub" id="histSum"></span></summary>
-   <p class="sub">Twice a day the GitHub job runs the snow model through the past weeks and corrects it with snow measurements, like the Swiss SLF does: 48 runs with different corrections of snowfall, temperature and melting; the runs that match Königsberg, Neuhaus, Hochkar, Palfau and Lunz survive. Weyer, Waidhofen and Mooslandl are never used for this, so they show honestly how good the model is, next to SNOWGRID (GeoSphere) at the same places. Values in cm, model value from before the day's measurement was known.</p>
+   <p class="sub">Twice a day the GitHub job runs the snow model through the past weeks for every point of the map (about 55 m): weather from GeoSphere's INCA analysis (hourly, 1 km, built from the station network, so cold valley floors, foehn and local rain or snow are in it), sun and shade from the terrain, forest. Snow measurements (Königsberg, Neuhaus, Hochkar, Palfau, Lunz) and clear Sentinel-2 satellite scenes are put into the snow cover at the time they were made. A second, valley-wide run with 48 variants finds how far the models' snowfall and melting were off; it drives the forecast. Weyer and Waidhofen are never used, so they show honestly how good the model is, next to SNOWGRID (GeoSphere) at the same places. Values in cm, model value from before the day's measurement was known.</p>
    <div style="overflow-x:auto"><table class="tbl" id="histTbl"></table></div></details>
   <div class="cams">
     <figure><img src="https://www.foto-webcam.eu/webcam/hochkar/current/720.jpg" alt="Webcam Hochkar, view south-east" loading="lazy"><figcaption>Hochkar 1730 m, looking south-east · <a href="https://www.foto-webcam.eu/webcam/hochkar/">foto-webcam.eu</a></figcaption></figure>
@@ -217,7 +217,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=16"></script>
+<script src="core.js?v=17"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to index.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -431,7 +431,7 @@ function renderHist(){const H=D.snow,box=$('histBox');if(!H){box.hidden=true;ret
  $('histSum').textContent=`· from ${tf(H.t)} · models' snowfall corrected ${pc(k.snowfallValley)} in the valley, ${pc(k.snowfallMountain)} in the mountains; temperature ${kk(k.tempValley)} / ${kk(k.tempMountain)}`;
  const dk=t=>Math.floor(t/86400),days=[...new Set(H.stations.flatMap(s=>s.t.map(dk)))].sort((a,b)=>a-b).slice(-7);
  const rows=H.stations.map(s=>{const mae=a=>{const v=s.obs.map((o,j)=>a?.[j]!=null&&o!=null?Math.abs(a[j]-o):null).filter(x=>x!=null);return v.length?(v.reduce((x,y)=>x+y,0)/v.length).toFixed(0):'–'};
-  return `<tr><td>${esc(s.name)} <span class="sub">${s.z} m${s.use==='check'?' · check only':''}</span></td>${days.map(d=>{const j=s.t.findIndex(t=>dk(t)===d);return j<0?'<td class="sub">–</td>':`<td>${s.obs[j]}<span class="sub"> / ${s.model[j]}${s.snowgrid?.[j]!=null?' / '+s.snowgrid[j]:''}</span></td>`}).join('')}<td><b>${mae(s.model)}</b>${s.snowgrid?` <span class="sub">vs ${mae(s.snowgrid)}</span>`:''}</td></tr>`});
+  return `<tr><td>${esc(s.name)} <span class="sub">${s.z} m${s.use==='check'?' · check only':''}</span></td>${days.map(d=>{const j=s.t.findIndex(t=>dk(t)===d);return j<0?'<td class="sub">–</td>':`<td>${s.obs[j]}<span class="sub"> / ${s.map?.[j]??s.model[j]}${s.snowgrid?.[j]!=null?' / '+s.snowgrid[j]:''}</span></td>`}).join('')}<td><b>${mae(s.map?.some(v=>v!=null)?s.map:s.model)}</b>${s.snowgrid?` <span class="sub">vs ${mae(s.snowgrid)}</span>`:''}</td></tr>`});
  const heads=days.map(d=>`<th>${esc(Y.fmtD.format(new Date(d*86400000+43200000)).split(' ').slice(0,2).join(' '))}</th>`).join('');
  $('histTbl').innerHTML=`<thead><tr><th>measured / model / SNOWGRID</th>${heads}<th>mean error, 3 weeks</th></tr></thead><tbody>${rows.sort((a,b)=>a.includes('check only')-b.includes('check only')).reverse().join('')}</tbody>`}
 function renderEdge(){const pk=Y.PK,SI=Y.SI;if(!pk||!SI){$('edgeTxt').textContent='';return}const so=pk.soil,f=v=>(+v).toFixed(1)+' °C';

@@ -310,10 +310,11 @@ Y.snowInit = () => {
   // snow history from the GitHub job: per height band and exposure, the full snow state (depth, water, cold content, soil, age)
   let stateAt = null, E0s = null; const SS = D.snow;
   if (SS) { const bands = SS.bands, ex = SS.exps;
-    const one = (z, e) => { const f = Math.max(0, Math.min(bands.length - 1, (z - bands[0]) / (bands[1] - bands[0]))), b = Math.floor(f), w = f - b, B2 = Math.min(bands.length - 1, b + 1), A = SS.state[e][b], Bq = SS.state[e][B2];
+    const S0 = (e, b) => SS.local?.[e]?.[b] || SS.state[e][b];   // map-wide history around Hollenstein, else the valley-wide one
+    const one = (z, e) => { const f = Math.max(0, Math.min(bands.length - 1, (z - bands[0]) / (bands[1] - bands[0]))), b = Math.floor(f), w = f - b, B2 = Math.min(bands.length - 1, b + 1), A = S0(e, b), Bq = S0(e, B2);
       const o = {}; for (const k in A) o[k] = A[k] * (1 - w) + Bq[k] * w; return o };
     const mix = (a, b, w) => { const o = {}; for (const k in a) o[k] = a[k] * (1 - w) + b[k] * w; return o };
-    E0s = bands.find((z, b) => SS.state[0][b].swe >= 2.5) ?? 2500;
+    E0s = bands.find((z, b) => S0(0, b).swe >= 2.5) ?? 2500;
     // the history's edge on open land replaces the halfway rule; reports and readings newer than it shift it locally
     const fresh = pts, dl = (lat, lon) => { const sat = Y.satShift(lat, lon); if (!fresh.length) return sat; let sw = 1, sd = 0;   // the model itself counts like one observation
       for (const q of fresh) { const d = Y.kmBetween(lat, lon, q.lat, q.lon), w = 4 / (1 + (d / 4) ** 2), Eq = E0s + Y.satShift(q.lat, q.lon); let E = q.E;   // 80 % at the place itself, ~10 % at 10 km
