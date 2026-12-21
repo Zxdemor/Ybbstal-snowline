@@ -26,21 +26,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Snow history (01 and 13 UTC, or when started by hand)
-        continue-on-error: true      # the archive is still saved if this step fails
-        run: |
-          H=$(date -u +%H)
-          if [ "$H" = "01" ] || [ "$H" = "13" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            mkdir -p /tmp/out/latest && node scripts/snowhist.mjs /tmp/out/latest
-          fi
-      - name: Satellite correction (Sentinel-2, needs the CDSE secrets)
+      - name: Satellite scenes (Sentinel-2, needs the CDSE secrets; 01 and 13 UTC or by hand)
         continue-on-error: true
         env:
           CDSE_CLIENT_ID: ${{ secrets.CDSE_CLIENT_ID }}
           CDSE_CLIENT_SECRET: ${{ secrets.CDSE_CLIENT_SECRET }}
         run: |
-          if [ -f /tmp/out/latest/snowstate.json ]; then
-            pip install -q numpy pillow && python scripts/satellite.py /tmp/out/latest
+          H=$(date -u +%H)
+          if [ "$H" = "01" ] || [ "$H" = "13" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mkdir -p /tmp/out/latest && pip install -q numpy pillow && python scripts/satellite.py /tmp/out/latest /tmp/satdays
+          fi
+      - name: Snow history, valley-wide and for every map point (01 and 13 UTC, or when started by hand)
+        continue-on-error: true      # the archive is still saved if this step fails
+        run: |
+          H=$(date -u +%H)
+          if [ "$H" = "01" ] || [ "$H" = "13" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mkdir -p /tmp/out/latest && node scripts/snowhist.mjs /tmp/out/latest /tmp/satdays
           fi
       - name: Commit to the "archive" branch
         run: |
