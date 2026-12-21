@@ -3,8 +3,8 @@
 // snowfall and temperature were off (a "particle filter": many runs with different corrections, the ones that match the
 // measurements survive). Writes OUTDIR/snowstate.json, which the forecast page and the map use as their starting point.
 // Run by the GitHub job twice a day:  node scripts/snowhist.mjs /tmp/out/latest
-import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import {fileURLToPath} from 'node:url';
-const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), out = process.argv[2] || 'data';
+import fs from 'node:fs'; import {runSnowMap} from './snowmap.mjs'; import path from 'node:path'; import vm from 'node:vm'; import {fileURLToPath} from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), out = process.argv[2] || 'data', satdir = process.argv[3] || '/tmp/satdays';
 const mem = new Map();
 Object.assign(globalThis, {window: globalThis, location: {hostname: 'job', pathname: '/'},
   localStorage: {getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k)}});
@@ -89,5 +89,9 @@ try { const q = checks.map(s => `lat_lon=${s.lat},${s.lon}`).join('&');
 const res = {t: T[iEnd], made: Math.round(now), bands: B, exps: E, state, snaps,
   corr: {snowfallValley: +mean(r => r.fpv).toFixed(2), snowfallMountain: +mean(r => r.fpm).toFixed(2), tempValley: +mean(r => r.dTv).toFixed(2), tempMountain: +mean(r => r.dTm).toFixed(2), melt: +mean(r => r.km).toFixed(2), runs: NP, used: Math.round(neff())},
   stations: Object.values(series).map(s => ({...s, t: s.t.slice(-21), obs: s.obs.slice(-21), model: s.model.slice(-21), snowgrid: s.snowgrid?.slice(-21)}))};
-fs.mkdirSync(out, {recursive: true}); fs.writeFileSync(path.join(out, 'snowstate.json'), JSON.stringify(res));
+fs.mkdirSync(out, {recursive: true});
+// snow history for every map point (INCA weather, terrain sun, measurements and satellite scenes put in when they were made)
+try { const sm = await runSnowMap({Y, D, c, T, iEnd, obs, series, root, out, satdir}); res.local = sm.local; res.mapT = sm.t; res.mapSat = sm.satScenes;
+  res.stations = Object.values(series).map(s => ({...s, t: s.t.slice(-21), obs: s.obs.slice(-21), model: s.model.slice(-21), map: s.map?.slice(-21), snowgrid: s.snowgrid?.slice(-21)})) } catch (e) { console.log('snow map failed:', e.message) }
+fs.writeFileSync(path.join(out, 'snowstate.json'), JSON.stringify(res));
 console.log('corrections', res.corr, 'open cover at', B.find((z, b) => state[0][b].swe >= 2.5));
