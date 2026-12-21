@@ -409,6 +409,7 @@ Y.pack = (hours = 72) => {
           Y.snowStep(st, Y.bandAir(Ta, RH, cloud[i] ?? 70), P * f, P * (1 - f), (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, Tdeep) } }
       const S = [], H = [], G = [];
       const HC = Y.histCorr(z);
+      if (e === 0) (out.st0 ??= [])[b] = {...st};   // starting state on open land, for forecasts that start from a measurement
       for (let k = 0; k < nT; k++) { const i = i0 + k, P = (c.prec[i] ?? 0) * HC.fp, f = Y.snowFrac(z, i), sn = P * f, rn = P - sn;
         const melted = Y.snowStep(st, AIR[b][k], sn, rn, (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, Tdeep);
         G.push(sn >= 0.1 && f >= 0.5 && melted < sn); S.push(st.swe); H.push(st.hs) }
@@ -418,6 +419,13 @@ Y.pack = (hours = 72) => {
   if (SI.stateAt) for (const e of Y.EXPS) out.edge[e] = out.cover[e][0] ?? 2000;
   out.hist = SI.stateAt ? {t: SI.t, corr: D.snow.corr} : null;
   out.accum = out.times.map((t, k) => line(0, k, 0.5, true));
+  // forecast for one point that starts from a measured snow depth (cm): same weather, physics and corrections as the open-land band,
+  // with the band's snow density, cold content, soil and snow age at that height
+  out.fromMeasured = (z, hsMeas) => { const b = Math.max(0, Math.min(nb - 1, Math.round((z - Y.PB[0]) / 50))), s0 = out.st0?.[b]; if (!s0) return null;
+    const dens = s0.hs > 1 ? s0.swe / s0.hs : 3, st = {...s0, hs: hsMeas, swe: hsMeas * dens, cc: s0.swe > 0 ? s0.cc * hsMeas * dens / s0.swe : hsMeas * dens * 0.01}, HC = Y.histCorr(z), [fd, svf] = Y.sunFactor(z, 'open', c.now), res = [];
+    for (let k = 0; k < nT; k++) { const i = i0 + k, P = (c.prec[i] ?? 0) * HC.fp, f = Y.snowFrac(z, i);
+      Y.snowStep(st, AIR[b][k], P * f, P * (1 - f), (dir[i] ?? 0) * fd + (dif[i] ?? 0) * svf, svf, 0, m18 + off18 + 0.6 * ((tmean(z) ?? t460) - t460)); res.push(st.hs) }
+    return res };
   out.at = (exp, z, k) => { const e = Y.EXPS.indexOf(exp), f = Math.max(0, Math.min(nb - 1, (z - Y.PB[0]) / 50)), b = Math.floor(f), w = f - b, B = Math.min(nb - 1, b + 1);
     return {swe: out.swe[e][b][k] * (1 - w) + out.swe[e][B][k] * w, hs: out.hs[e][b][k] * (1 - w) + out.hs[e][B][k] * w} };
   Y.PK = out; return out };

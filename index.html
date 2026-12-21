@@ -217,7 +217,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink);background:var(
 </div></section>
 
 <script>window.addEventListener('error',e=>{const s=document.getElementById('status');if(s){s.textContent='Page error: '+(e.message||'a file could not be loaded')+(e.target&&e.target.src?' ('+e.target.src.split('/').pop()+')':'');s.className='status err'}},true);window.addEventListener('unhandledrejection',e=>{const s=document.getElementById('status');if(s){s.textContent='Error: '+(e.reason?.message||e.reason);s.className='status err'}})</script>
-<script src="core.js?v=15"></script>
+<script src="core.js?v=16"></script>
 <script>
 if(!window.YB){const s=document.getElementById('status');s.textContent='core.js could not be loaded. It must be uploaded next to index.html, in the top folder of the repository.';s.className='status err'}
 else{
@@ -347,7 +347,12 @@ function pkCells(b){const pk=Y.PK;if(!pk)return '<td>–</td><td>–</td>';const
  return `<td>${ac.length?(Math.min(...ac)<=ELEV?'valley':m0(Math.min(...ac))):'<span class="sub">–</span>'}</td><td title="north-facing ${esc(cv(pk.cover.north[k1]))} · south-facing ${esc(cv(pk.cover.south[k1]))}">${cv(pk.cover.open[k1])}<span class="sub"> · N ${cv(pk.cover.north[k1]).replace(' m','')} · S ${cv(pk.cover.south[k1]).replace(' m','')}</span></td>`}
 /* ---------- snow on the ground ---------- */
 const HSST=[['KOHO2','Königsberg 1001 m','--m1'],['NSCH2','Neuhaus 1076 m','--m3'],['HOSO2','Hochkar 1492 m','--m2'],['PALF2','Palfau Hochkogel 1541 m','--m5'],['OTLA2','Lackenhof 809 m','--m4']];
-function projection(){const pk=Y.PK;if(!pk)return [];return [[ELEV,'Village 460 m'],[1000,'1000 m'],[1500,'1500 m']].map(([z,n])=>({z,n,pts:pk.times.map((t,k)=>[t,pk.at('open',z,k).hs])}))}
+function projection(){const pk=Y.PK;if(!pk)return [];const now=Date.now()/1000,out=[];
+ // each station's forecast starts at its own latest measurement; the model only supplies the change from there
+ for(const [id,n,col] of HSST){const ser=D.hs?.[id],st=(D.st||[]).find(x=>x.id===id);if(!ser?.length||!st||now-ser.at(-1)[0]>6*HR)continue;const h0=ser.at(-1)[1]*100,f=pk.fromMeasured(st.z,h0);if(!f)continue;
+  out.push({z:st.z,n:n.replace(/ \d+ m$/,''),col,pts:[[ser.at(-1)[0],h0],...pk.times.map((t,k)=>[t,f[k]])]})}
+ const v=pk.at('open',ELEV,0).hs;if(v>0.5||Y.SI?.pts?.some(q=>q.src?.startsWith('report')))out.push({z:ELEV,n:'Village',col:'--ink',pts:pk.times.map((t,k)=>[t,pk.at('open',ELEV,k).hs])});
+ return out}
 function drawHs(){const s=$('svgHs'),W=s.clientWidth,H=s.clientHeight;if(!W||!Y.C)return;const c=Y.C,narrow=W<520,padL=40,padR=narrow?8:120,padT=10,padB=26,t0=c.now-7*86400,t1=c.now+72*HR;
  const pr=projection(),series=HSST.map(([id,n,col])=>({n,col,pts:(D.hs?.[id]||[]).filter(p=>p[0]>=t0).map(p=>[p[0],p[1]*100])})).filter(s=>s.pts.length);
  const mx=Math.max(20,...series.flatMap(s=>s.pts.map(p=>p[1])),...pr.flatMap(p=>p.pts.map(q=>q[1])))*1.1,x=t=>padL+(t-t0)/(t1-t0)*(W-padL-padR),y=v=>padT+(1-v/mx)*(H-padT-padB);
@@ -356,8 +361,10 @@ function drawHs(){const s=$('svgHs'),W=s.clientWidth,H=s.clientHeight;if(!W||!Y.
  g+=`<rect x="${x(c.now)}" y="${padT}" width="${x(t1)-x(c.now)}" height="${H-padT-padB}" fill="var(--panel)" opacity=".6"/><text x="${x(c.now)+4}" y="${padT+12}" font-size="11" fill="var(--ink2)">projection</text>`;
  const line=(pts,st,dash)=>`<path d="${pts.map((p,i)=>(i?'L':'M')+x(p[0]).toFixed(1)+' '+y(p[1]).toFixed(1)).join('')}" fill="none" stroke="var(${st})" stroke-width="2" ${dash?'stroke-dasharray="5 4"':''}/>`;
  for(const se of series)g+=line(se.pts,se.col);
- const pc={[ELEV]:'--ink',1000:'--m1',1500:'--m2'};for(const p of pr){g+=line(p.pts,pc[p.z],true);if(!narrow)g+=`<text x="${W-padR+6}" y="${y(p.pts.at(-1)[1])+4}" font-size="11" fill="var(--ink2)">${esc(p.n)} ${Math.round(p.pts.at(-1)[1])} cm</text>`}
- s.innerHTML=g;$('legHs').innerHTML=series.map(se=>`<span><i style="background:var(${se.col})"></i>${esc(se.n)}</span>`).join('')+'<span>dashed: snow-pack model at 460 / 1000 / 1500 m, open land</span>'}
+ const pc={[ELEV]:'--ink',1000:'--m1',1500:'--m2'};const lab=[];for(const p of pr){g+=line(p.pts,p.col,true);lab.push({y:y(p.pts.at(-1)[1])+4,t:`${p.n.split(' ')[0]} ${Math.round(p.pts.at(-1)[1])} cm`})}
+ // labels at the right edge, pushed apart so they never overlap
+ if(!narrow){lab.sort((a,b)=>a.y-b.y);for(let k=1;k<lab.length;k++)if(lab[k].y-lab[k-1].y<13)lab[k].y=lab[k-1].y+13;for(const l of lab)g+=`<text x="${W-padR+6}" y="${l.y}" font-size="11" fill="var(--ink2)">${esc(l.t)}</text>`}
+ s.innerHTML=g;$('legHs').innerHTML=series.map(se=>`<span><i style="background:var(${se.col})"></i>${esc(se.n)}</span>`).join('')+'<span>dashed: forecast from each station\'s latest measurement (snow-pack model with the same weather and corrections)</span>'}
 
 function drawCov(){const s=$('svgCov'),W=s.clientWidth,H=s.clientHeight,pk=Y.PK;if(!W||!pk){s.innerHTML='';return}const c=Y.C,narrow=W<520,padL=narrow?40:52,padR=narrow?8:120,padT=10,padB=26,t0=pk.times[0],t1=pk.times.at(-1),zmin=300,zmax=2000;
  const x=t=>padL+(t-t0)/(t1-t0)*(W-padL-padR),y=z=>padT+(1-(z-zmin)/(zmax-zmin))*(H-padT-padB);let g='';
